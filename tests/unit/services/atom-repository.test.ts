@@ -468,9 +468,6 @@ describe('AtomRepository', () => {
 
   describe('resolveFollowLinks', () => {
     it('should resolve atoms referenced by Related trailers', async () => {
-      const atom1Trailers = 'Lore-id: aaaa1111\nRelated: bbbb2222';
-      const atom2Trailers = 'Lore-id: bbbb2222';
-
       const commit1 = makeLoreCommit({ hash: 'aaa', loreId: 'aaaa1111', trailerExtras: 'Related: bbbb2222' });
       const commit2 = makeLoreCommit({ hash: 'bbb', loreId: 'bbbb2222' });
 

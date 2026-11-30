@@ -2,7 +2,6 @@ import type {
   LoreTrailers,
   LoreId,
   TrailerKey,
-  ArrayTrailerKey,
   EnumTrailerKey,
   InvalidEnumValue,
   ConfidenceLevel,

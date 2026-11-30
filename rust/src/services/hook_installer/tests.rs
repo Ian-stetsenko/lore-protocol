@@ -182,3 +182,57 @@ mod uninstall {
         assert_eq!(result.hook_path, f.hook_path());
     }
 }
+
+mod hook_path {
+    use super::*;
+
+    /// Compares the spelled-out path: `Path` equality compares components, so
+    /// it would accept mixed separators.
+    fn spelled(path: &Path) -> String {
+        path.as_os_str().to_string_lossy().into_owned()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalises_git_forward_slash_root_to_backslashes() {
+        let hook_path = FsHookInstaller::hook_path(Path::new("C:/Users/me/repo"));
+
+        assert_eq!(
+            spelled(&hook_path),
+            r"C:\Users\me\repo\.git\hooks\commit-msg"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn backup_path_uses_backslashes() {
+        let hook_path = FsHookInstaller::hook_path(Path::new("C:/Users/me/repo"));
+
+        assert_eq!(
+            spelled(&FsHookInstaller::backup_path(&hook_path)),
+            r"C:\Users\me\repo\.git\hooks\commit-msg.bak"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_unix_root_unchanged() {
+        let hook_path = FsHookInstaller::hook_path(Path::new("/home/me/repo"));
+
+        assert_eq!(spelled(&hook_path), "/home/me/repo/.git/hooks/commit-msg");
+    }
+
+    #[test]
+    fn spells_install_result_with_platform_separators_only() {
+        let f = Fixture::new();
+        let git_style_root = spelled(f.repo_root()).replace('\\', "/");
+
+        let result = f
+            .installer()
+            .install(Path::new(&git_style_root), false)
+            .unwrap();
+
+        let expected = spelled(&f.hook_path());
+        assert_eq!(spelled(&result.hook_path), expected);
+    }
+}

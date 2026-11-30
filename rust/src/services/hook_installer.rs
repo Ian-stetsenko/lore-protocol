@@ -29,8 +29,17 @@ impl<'a> FsHookInstaller<'a> {
         }
     }
 
+    /// `<repo_root>/.git/hooks`, rebuilt from path components.
+    ///
+    /// git reports the repo root with forward slashes on Windows
+    /// (`C:/Users/me/repo`). Collecting the components re-joins them with the
+    /// platform separator, so the printed path matches Node's `path.join`
+    /// (`C:\Users\me\repo\.git\hooks`) instead of mixing separators.
     fn hooks_dir(repo_root: &Path) -> PathBuf {
-        repo_root.join(".git").join("hooks")
+        let mut hooks_dir: PathBuf = repo_root.components().collect();
+        hooks_dir.push(".git");
+        hooks_dir.push("hooks");
+        hooks_dir
     }
 
     fn hook_path(repo_root: &Path) -> PathBuf {

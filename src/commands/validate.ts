@@ -11,6 +11,7 @@ import {
   EXIT_CODE_VALIDATION_WARNINGS,
 } from '../util/constants.js';
 import { readFile } from 'node:fs/promises';
+import { parseFilePath } from './helpers/option-parsers.js';
 
 interface ValidateCommandOptions {
   readonly from?: string;
@@ -48,23 +49,25 @@ export function registerValidateCommand(
     .option('--from <ref>', 'Validate all commits in the range <ref>..HEAD (e.g., --from main)')
     .option('--last <n>', 'Validate the last N commits', parseInt)
     .option('--strict', 'Treat warnings as errors')
-    .option('--commit-msg-file <path>', 'Validate a commit message file (used by git hooks)')
+    .option('--commit-msg-file <path>', 'Validate a commit message file (used by git hooks)', parseFilePath)
     .action(async (range: string | undefined, options: ValidateCommandOptions) => {
       const { validator, gitClient, trailerParser, getFormatter } = deps;
 
-      const isHookMode = options.commitMsgFile !== undefined && options.commitMsgFile !== '';
+      const { commitMsgFile } = options;
+      const isHookMode = commitMsgFile !== undefined;
       let rawCommits: readonly RawCommit[];
 
       if (isHookMode) {
         // Hook mode: validate a commit message file before the commit exists
-        const content = await readFile(options.commitMsgFile, 'utf-8');
+        const content = await readFile(commitMsgFile, 'utf-8');
         const trailerBlock = trailerParser.extractTrailerBlock(content);
         const lines = content.split('\n');
         rawCommits = [{
           hash: '(pending)',
           date: new Date().toISOString(),
           author: '',
-          subject: lines[0] ?? '',
+          // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not counted
+          subject: (lines[0] ?? '').trim(),
           body: content,
           trailers: trailerBlock,
           filesChanged: [],

@@ -6,7 +6,7 @@ import type {
   FormattableTraceResult,
   FormattableDoctorResult,
 } from '../types/output.js';
-import type { LoreAtom, LoreTrailers } from '../types/domain.js';
+import type { LoreTrailers } from '../types/domain.js';
 
 export class JsonFormatter implements IOutputFormatter {
   formatQueryResult(data: FormattableQueryResult): string {

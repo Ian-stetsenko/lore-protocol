@@ -2,7 +2,6 @@ import type {
   LoreTrailers,
   LoreId,
   TrailerKey,
-  ArrayTrailerKey,
   EnumTrailerKey,
   InvalidEnumValue,
   ConfidenceLevel,
@@ -20,12 +19,27 @@ import {
 const TRAILER_LINE_PATTERN = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
 const CONTINUATION_LINE_PATTERN = /^[ \t]+(.*)$/;
 
+/** Carriage returns that end a line: before a line feed or at the end of the text. */
+const LINE_ENDING_CARRIAGE_RETURNS = /\r+(?=\n|$)/g;
+
+/**
+ * Convert CRLF line endings (also CRCRLF and a lone trailing CR) to LF. Messages written
+ * on Windows reach the parser with CRLF; `.` and `$` in the line patterns stop
+ * at `\r`, so without this no trailer line matches. Only line-ending CRs go.
+ */
+function normalizeLineEndings(text: string): string {
+  return text.replace(LINE_ENDING_CARRIAGE_RETURNS, '');
+}
+
 /**
  * Parses raw trailer text into structured LoreTrailers and serializes back.
  *
  * GRASP: Information Expert -- knows trailer-format and vocabulary rules;
  * does not build validation issues.
  * SRP: Only parsing/serialization logic. No git interaction.
+ *
+ * Every method that reads message text accepts LF or CRLF line endings, so
+ * callers (hook-mode message files, `git log` output) need not normalise.
  */
 export class TrailerParser {
   private static readonly ENUM_TRAILER_KEY_SET: ReadonlySet<string> = new Set<string>(ENUM_TRAILER_KEYS);
@@ -44,8 +58,7 @@ export class TrailerParser {
    * Unrecognized keys that appear in customKeys go into the `custom` map.
    */
   parse(rawTrailers: string, customKeys: readonly string[] = []): LoreTrailers {
-    const lines = rawTrailers.split('\n');
-    const entries = this.parseLinesToEntries(lines);
+    const entries = this.parseLinesToEntries(this.splitLines(rawTrailers));
 
     const arrayTrailerKeySet = new Set<string>(ARRAY_TRAILER_KEYS);
     const loreKeySet = new Set<string>(LORE_TRAILER_KEYS);
@@ -117,7 +130,7 @@ export class TrailerParser {
    * must inspect the raw block to see them.
    */
   findInvalidEnumValues(rawTrailers: string): readonly InvalidEnumValue[] {
-    return this.parseLinesToEntries(rawTrailers.split('\n'))
+    return this.parseLinesToEntries(this.splitLines(rawTrailers))
       .filter(({ key }) => TrailerParser.ENUM_TRAILER_KEY_SET.has(key))
       .map(({ key, value }): InvalidEnumValue => ({ key: key as EnumTrailerKey, value: value.trim() }))
       .filter(({ key, value }) => !this.isValidEnumValue(key, value));
@@ -164,8 +177,7 @@ export class TrailerParser {
    * Returns true if any line matches a known Lore trailer key.
    */
   containsLoreTrailers(text: string): boolean {
-    const lines = text.split('\n');
-    for (const line of lines) {
+    for (const line of this.splitLines(text)) {
       const match = TRAILER_LINE_PATTERN.exec(line);
       if (match) {
         const key = match[1];
@@ -183,7 +195,7 @@ export class TrailerParser {
    * the body by a blank line and containing at least one `Key: Value` line.
    */
   extractTrailerBlock(fullMessage: string): string {
-    const trimmed = fullMessage.trimEnd();
+    const trimmed = normalizeLineEndings(fullMessage).trimEnd();
     if (!trimmed) {
       return '';
     }
@@ -219,6 +231,11 @@ export class TrailerParser {
     }
 
     return lastParagraph;
+  }
+
+  /** Split message text into lines, accepting LF or CRLF line endings. */
+  private splitLines(text: string): string[] {
+    return normalizeLineEndings(text).split('\n');
   }
 
   /**

@@ -461,6 +461,7 @@ describe('TextFormatter', () => {
       const noColor = new TextFormatter({ color: false });
       const output = noColor.formatSuccess('OK');
       // With chalk level 0, no ANSI codes
+      // eslint-disable-next-line no-control-regex -- intentionally matches the ANSI ESC byte
       expect(output).not.toMatch(/\x1b\[/);
     });
   });

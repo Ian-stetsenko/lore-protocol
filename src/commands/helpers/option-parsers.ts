@@ -34,3 +34,15 @@ export function parseDurationOption(value: string): string {
   }
   return value;
 }
+
+/**
+ * Require a non-empty file path; returns the value unchanged. An empty value
+ * (typically an unset shell variable such as `"$1"`) is an error rather than
+ * "option not given", which would silently change what the command does.
+ */
+export function parseFilePath(value: string): string {
+  if (value === '') {
+    throw new Error('Expected a file path, got an empty value');
+  }
+  return value;
+}

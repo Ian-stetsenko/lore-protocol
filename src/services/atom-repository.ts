@@ -4,6 +4,7 @@ import type { LoreAtom, LoreId, LoreTrailers } from '../types/domain.js';
 import type { TrailerParser } from '../services/trailer-parser.js';
 import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
 import { GitError, LoreError } from '../util/errors.js';
+import { isNumericCalendarDate } from '../util/numeric-date.js';
 
 /** Date-bound values carried by query options (`--since` / `--until`). */
 interface DateBounds {
@@ -11,14 +12,6 @@ interface DateBounds {
   readonly until?: string | null;
 }
 
-/**
- * Values treated as dates without a ref lookup: ISO-dated (2026-01-31...),
- * digit-only (a year, a Unix timestamp or 20260131 -- git reads these as
- * dates, but rev-parse would match them as an abbreviated commit hash),
- * containing whitespace ("2 weeks ago"), or starting with "-" (never a ref,
- * and must not reach rev-parse as an option).
- */
-const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 const DIGITS_ONLY = /^\d+$/;
 const WHITESPACE = /\s/;
 
@@ -472,8 +465,18 @@ export class AtomRepository {
     );
   }
 
+  /**
+   * Values treated as dates without a ref lookup, even when a ref of the same
+   * name exists (git log reads them as dates either way):
+   * - a year-first date git reads as exactly that day (see isNumericCalendarDate);
+   * - digit-only (a year, a Unix timestamp or 20260131 -- rev-parse would
+   *   match these as an abbreviated commit hash);
+   * - containing whitespace ("2 weeks ago");
+   * - starting with "-" (never a ref, and must not reach rev-parse as an option).
+   */
   private isUnambiguousDate(value: string): boolean {
-    return [ISO_DATE_PREFIX, DIGITS_ONLY, WHITESPACE].some((shape) => shape.test(value))
+    return isNumericCalendarDate(value)
+      || [DIGITS_ONLY, WHITESPACE].some((shape) => shape.test(value))
       || value.startsWith('-');
   }
 

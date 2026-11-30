@@ -168,11 +168,17 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `output.ts` (`ValidationIssue`).
 - **Dependents**: `GitClient`, `commit.ts`, `squash.ts`, `trace.ts`, `why.ts`, `main.ts`.
 
+#### `src/util/numeric-date.ts`
+- **Contains**: `isNumericCalendarDate(value)` pure function.
+- **Single Responsibility**: Says whether a value is a whole year-first date (`2026-01-31`, `2026/1/31`, `2026.01.31`, one separator used twice) that git reads as exactly that day: a real day in that month (leap years count) in a 1970-2099 year, with an optional `T` time (hour 0-23, minute/second 0-59, optional fraction, `Z` or offset up to 14h). Year-last dates are not accepted, because git's day/month order for them depends on the separator and the current date. The test file holds the measured `git rev-parse --since` table.
+- **Dependencies**: None.
+- **Dependents**: `AtomRepository` (date bounds).
+
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
@@ -189,6 +195,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository`, `CommitBuilder`, `Validator`, `why.ts`, `main.ts`.
 - **Key methods**: `parse()`, `serialize()`, `containsLoreTrailers()`, `extractTrailerBlock()`, `findInvalidEnumValues()`.
 - **Enum handling**: `parse()` drops enum values it does not recognise (they become `null`), so query output never shows them. `findInvalidEnumValues()` reads the raw block and returns each Confidence / Scope-risk / Reversibility line whose trimmed value is not allowed (case-sensitive, empty reported as `""`), in document order; `Validator` Rule 4 (`invalid-enum`) is built on it.
+- **Line endings**: every method that reads message text (`parse()`, `extractTrailerBlock()`, `containsLoreTrailers()`, `findInvalidEnumValues()`) accepts LF or CRLF: carriage returns before a line feed or at the end are dropped first, so callers (hook-mode message files, `git log` output) pass text as-is.
 
 #### `src/services/path-resolver.ts`
 - **Contains**: `PathResolver` class.
@@ -207,10 +214,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/atom-repository.ts`
 - **Contains**: `AtomRepository` class.
 - **Single Responsibility**: Central query engine. Retrieves `LoreAtom` objects from git history by target path, Lore-id, revision range, scope, or globally. Handles follow-link BFS traversal. Lore-id lookups prefer HEAD-reachable matches and consult other refs only on a miss.
-- **Dependencies**: `IGitClient`, `TrailerParser`, `domain.ts`, `query.ts`, `constants.ts`, `errors.ts`.
+- **Dependencies**: `IGitClient`, `TrailerParser`, `domain.ts`, `query.ts`, `constants.ts`, `errors.ts`, `numeric-date.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `trace`, `squash`, `doctor`), `Validator`, `main.ts`.
 - **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`.
-- **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup: ISO-prefixed (`^\d{4}-\d{2}-\d{2}`), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
+- **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup, even when a branch or tag has that name: a year-first date that git reads as exactly that day (`isNumericCalendarDate` in `util/numeric-date.ts`: `-`, `/` or `.` separators, a real day in a 1970-2099 year, optional valid `T` time; so CalVer `2024.1.0`, `2026.01.31-rc1`, `2026-02-31` and year-last `01/01/2024` still get the lookup), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
 - **Directive**: Every new query method that accepts `since` / `until` must call `assertDateBounds()` before building git log arguments.
 
 #### `src/services/supersession-resolver.ts`
@@ -230,9 +237,15 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/commit-builder.ts`
 - **Contains**: `CommitInput` interface, `CommitBuilder` class.
 - **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building.
-- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `commit.ts`, `main.ts`.
 - **Key methods**: `build()`, `validate()`.
+
+#### `src/services/trailer-count-rule.ts`
+- **Contains**: `findTrailerCountIssues(countOf)` pure function.
+- **Single Responsibility**: The `trailer-count` rule: one `warning` per array trailer with more than `MAX_TRAILER_VALUES` values, message `More than 5 values for <key> (got N)`. Shared so `lore commit` and `lore validate` cannot drift.
+- **Dependencies**: `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependents**: `CommitBuilder`, `Validator`.
 
 #### `src/services/squash-merger.ts`
 - **Contains**: `SquashMerger` class.
@@ -244,7 +257,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/validator.ts`
 - **Contains**: `Validator` class.
 - **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 10 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, and reference existence.
-- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.
 
@@ -337,10 +350,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
 
 #### `src/commands/helpers/option-parsers.ts`
-- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()` Commander option coercers.
-- **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
+- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers.
+- **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged; `parseFilePath` rejects an empty value and returns any other path unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
 - **Dependencies**: `duration.ts`.
-- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`.
+- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
 - **Directive**: New Commander coercers belong here, and must throw rather than return a sentinel such as `NaN`.
 
 #### `src/commands/init.ts`
@@ -402,14 +415,14 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/commit.ts`
 - **Contains**: `registerCommitCommand()` function plus input-parsing and interactive-collection helpers.
 - **Single Responsibility**: Creates Lore-enriched commits. Supports four input modes: stdin JSON (default), file JSON, CLI flags, and interactive prompts.
-- **Warnings**: validation warnings never block the commit. Builder warnings (`intent-length`, `message-length`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
+- **Warnings**: validation warnings never block the commit. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
 - **Dependencies**: `CommitBuilder`, `IGitClient`, `IOutputFormatter`, `IPrompt`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/validate.ts`
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
-- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors.
-- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, types.
+- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
+- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
 - **Contains**: `registerSquashCommand()` function.
@@ -571,7 +584,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 ### L -- Liskov Substitution Principle
 
 **Followed well:**
-- `TextFormatter` and `JsonFormatter` are fully substitutable for `IOutputFormatter`. All seven interface methods are implemented by both.
+- `TextFormatter` and `JsonFormatter` are fully substitutable for `IOutputFormatter`. All eight interface methods are implemented by both.
 - `GitClient` fully implements `IGitClient`. All nine methods are present with correct signatures.
 - `ConfigLoader` fully implements `IConfigLoader`. All three methods are present.
 - `TerminalPrompt` fully implements `IPrompt`. All five methods are present.
@@ -813,7 +826,7 @@ sequenceDiagram
     participant TP as TrailerParser
     participant FMT as Formatter
 
-    Agent->>CLI: echo '{"intent":"..."}' | lore commit
+    Agent->>CLI: lore commit (JSON on stdin from a quoted heredoc, or --file msg.json)
     CLI->>CMD: route to commit action
 
     CMD->>GC: hasStagedChanges()
@@ -1044,8 +1057,8 @@ tests/
 - `ConfigLoader` -- file loading, directory walking, merging, defaults.
 
 **Unit-tested formatters** (2 files):
-- `TextFormatter` -- all seven `IOutputFormatter` methods.
-- `JsonFormatter` -- all seven `IOutputFormatter` methods.
+- `TextFormatter` -- all eight `IOutputFormatter` methods.
+- `JsonFormatter` -- all eight `IOutputFormatter` methods.
 
 ### Mock Boundaries
 
@@ -1271,7 +1284,7 @@ If you need a new cross-reference trailer (beyond `Supersedes`, `Depends-on`, `R
 
 The `skills/` directory ships with the npm package and contains:
 
-- `lore-agent-instructions.md` -- Universal reference (192 lines): protocol overview, query workflow, trailer semantics, JSON commit schema, end-to-end example
+- `lore-agent-instructions.md` -- Universal reference (212 lines): protocol overview, query workflow, trailer semantics, JSON commit schema, end-to-end example
 - `adapters/` -- Platform-specific drop-in files for Claude Code, Cursor, GitHub Copilot, Windsurf, Aider, and generic system prompts
 - `README.md` -- Setup guide with copy commands per platform
 

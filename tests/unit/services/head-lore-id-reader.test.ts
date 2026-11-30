@@ -41,6 +41,17 @@ describe('HeadLoreIdReader', () => {
     expect(result).toBe('a1b2c3d4');
   });
 
+  it('should return Lore-id when HEAD message has CRLF line endings (--cleanup=verbatim)', async () => {
+    const message = 'feat: add login flow\r\n\r\nLore-id: a1b2c3d4\r\nConfidence: high';
+
+    const gitClient = createMockGitClient(message);
+    const reader = new HeadLoreIdReader(gitClient, trailerParser);
+
+    const result = await reader.read();
+
+    expect(result).toBe('a1b2c3d4');
+  });
+
   it('should return null when HEAD has no trailers', async () => {
     const message = 'feat: simple commit with no trailers';
 

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { executePathQuery } from '../../../../src/commands/helpers/path-query.js';
 import type { PathQueryDeps, PathQueryCommandOptions } from '../../../../src/commands/helpers/path-query.js';
 import type { LoreAtom, LoreTrailers, SupersessionStatus } from '../../../../src/types/domain.js';
-import type { LoreConfig } from '../../../../src/types/config.js';
 import { DEFAULT_CONFIG } from '../../../../src/types/config.js';
 import { CustomTrailerCollection } from '../../../../src/types/custom-trailer-collection.js';
 

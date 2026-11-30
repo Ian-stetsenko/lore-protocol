@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseDurationOption,
+  parseFilePath,
   parseNonNegativeInt,
   parsePositiveInt,
 } from '../../../../src/commands/helpers/option-parsers.js';
@@ -45,5 +46,15 @@ describe('parseDurationOption', () => {
     expect(() => parseDurationOption(input)).toThrow(
       `Expected a duration like 30d, 2w, 6m or 1y, got "${input}"`,
     );
+  });
+});
+
+describe('parseFilePath', () => {
+  it.each(['.git/COMMIT_EDITMSG', 'MSG', ' ', 'C:\\repo\\.git\\COMMIT_EDITMSG'])('should return %j unchanged', (input) => {
+    expect(parseFilePath(input)).toBe(input);
+  });
+
+  it('should reject an empty value', () => {
+    expect(() => parseFilePath('')).toThrow('Expected a file path, got an empty value');
   });
 });

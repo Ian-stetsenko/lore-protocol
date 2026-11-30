@@ -1,4 +1,4 @@
-import type { QueryTarget, TargetType } from '../types/query.js';
+import type { QueryTarget } from '../types/query.js';
 
 const LINE_RANGE_PATTERN = /^(.+):(\d+)-(\d+)$/;
 const SINGLE_LINE_PATTERN = /^(.+):(\d+)$/;

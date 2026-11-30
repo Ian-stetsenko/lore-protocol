@@ -468,9 +468,6 @@ describe('AtomRepository', () => {
 
   describe('resolveFollowLinks', () => {
     it('should resolve atoms referenced by Related trailers', async () => {
-      const atom1Trailers = 'Lore-id: aaaa1111\nRelated: bbbb2222';
-      const atom2Trailers = 'Lore-id: bbbb2222';
-
       const commit1 = makeLoreCommit({ hash: 'aaa', loreId: 'aaaa1111', trailerExtras: 'Related: bbbb2222' });
       const commit2 = makeLoreCommit({ hash: 'bbb', loreId: 'bbbb2222' });
 
@@ -1119,6 +1116,38 @@ describe('AtomRepository --since / --until ref rejection', () => {
 
       expect(gitClient.resolveRef).not.toHaveBeenCalled();
       expect(gitClient.log).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    '2026/01/31', '2026.01.31', '2026-1-5', '2026/01/31 10:00',
+    '2026-01-31T10:00', '2026-01-31T10:00:00Z', '2026.01.31T10:00:00.123+05:00',
+  ])(
+    'should treat the year-first date %j as a date even when a ref of that name exists',
+    async (value) => {
+      // resolveRef resolves by default here, as it would for a branch or tag named like the date.
+      await repo.findAll({ since: value, until: value });
+
+      expect(gitClient.resolveRef).not.toHaveBeenCalled();
+      const [args] = vi.mocked(gitClient.log).mock.calls[0];
+      expect(args).toContain(`--since=${value}`);
+      expect(args).toContain(`--until=${value}`);
+    },
+  );
+
+  it.each([
+    '1.2.3', '2026.1', 'release/2026-01-31', 'v2026.01.31', '2026-01',
+    '2024.1.0', '2024.13.01', '2024/00/10', '13.13.2026', '00/01/2026',
+    '2026.01.31-rc1', '2026/01/31-hotfix', '2026-01-31-hotfix', '2026-01-31T10', '2026.01/31',
+    // git reads these as a different day or ignores the time (see tests/unit/util/numeric-date.test.ts)
+    '2026-02-31', '1969-12-31', '0000-01-01', '2026-01-31T99:99',
+    // year last: git's day/month order depends on the separator and the date
+    '31/01/2026', '01.31.2026', '1-31-2026', '01/01/2024', '12/31/2026',
+  ])(
+    'should still look up %j, which is not a year-first calendar date',
+    async (value) => {
+      await expect(repo.findAll({ since: value })).rejects.toThrow(refHint('--since', value));
+      expect(gitClient.resolveRef).toHaveBeenCalledWith(`${value}^{commit}`);
     },
   );
 

@@ -48,6 +48,9 @@ export const LORE_ID_LENGTH = 8;
 
 export const REFERENCE_TRAILER_KEYS = ['Supersedes', 'Depends-on', 'Related'] as const;
 
+/** Above this many values for one array trailer, `trailer-count` warns (validate and commit). */
+export const MAX_TRAILER_VALUES = 5;
+
 export const DEFAULT_QUERY_LIMIT = 100;
 export const DEFAULT_STALE_OLDER_THAN = '6m';
 export const DEFAULT_STALE_DRIFT_THRESHOLD = 20;

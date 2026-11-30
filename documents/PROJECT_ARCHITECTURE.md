@@ -337,10 +337,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
 
 #### `src/commands/helpers/option-parsers.ts`
-- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()` Commander option coercers.
-- **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
+- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers.
+- **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged; `parseFilePath` rejects an empty value and returns any other path unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
 - **Dependencies**: `duration.ts`.
-- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`.
+- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
 - **Directive**: New Commander coercers belong here, and must throw rather than return a sentinel such as `NaN`.
 
 #### `src/commands/init.ts`
@@ -408,8 +408,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/validate.ts`
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
-- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors.
-- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, types.
+- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
+- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
 - **Contains**: `registerSquashCommand()` function.

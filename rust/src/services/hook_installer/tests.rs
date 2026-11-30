@@ -205,6 +205,17 @@ mod hook_path {
 
     #[cfg(windows)]
     #[test]
+    fn normalises_a_unc_root_including_its_prefix() {
+        let hook_path = FsHookInstaller::hook_path(Path::new("//server/share/repo"));
+
+        assert_eq!(
+            spelled(&hook_path),
+            r"\\server\share\repo\.git\hooks\commit-msg"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn backup_path_uses_backslashes() {
         let hook_path = FsHookInstaller::hook_path(Path::new("C:/Users/me/repo"));
 

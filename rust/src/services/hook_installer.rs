@@ -29,17 +29,20 @@ impl<'a> FsHookInstaller<'a> {
         }
     }
 
-    /// `<repo_root>/.git/hooks`, rebuilt from path components.
+    /// `<repo_root>/.git/hooks`, spelled the way Node's `path.join` spells it.
     ///
     /// git reports the repo root with forward slashes on Windows
-    /// (`C:/Users/me/repo`). Collecting the components re-joins them with the
-    /// platform separator, so the printed path matches Node's `path.join`
-    /// (`C:\Users\me\repo\.git\hooks`) instead of mixing separators.
+    /// (`C:/Users/me/repo`, `//server/share/repo`). Collecting the components
+    /// re-joins the path with the platform separator and drops redundant
+    /// ones; a Windows prefix keeps its own spelling, so its slashes are
+    /// converted too. The result is `C:\Users\me\repo\.git\hooks` or
+    /// `\\server\share\repo\.git\hooks`, never a mix. Unix paths are
+    /// unchanged.
     fn hooks_dir(repo_root: &Path) -> PathBuf {
         let mut hooks_dir: PathBuf = repo_root.components().collect();
         hooks_dir.push(".git");
         hooks_dir.push("hooks");
-        hooks_dir
+        with_platform_separators(hooks_dir)
     }
 
     fn hook_path(repo_root: &Path) -> PathBuf {
@@ -67,6 +70,27 @@ impl<'a> FsHookInstaller<'a> {
     fn is_lore_hook(content: &str) -> bool {
         content.contains(LORE_MARKER)
     }
+}
+
+/// Every `/` as `\`, as `path.win32.normalize` does. Works on the UTF-16
+/// units, so a path that is not valid Unicode survives unchanged otherwise.
+#[cfg(windows)]
+fn with_platform_separators(path: PathBuf) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    const SLASH: u16 = b'/' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    let units: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .map(|unit| if unit == SLASH { BACKSLASH } else { unit })
+        .collect();
+    PathBuf::from(OsString::from_wide(&units))
+}
+
+/// `/` is the only separator outside Windows.
+#[cfg(not(windows))]
+fn with_platform_separators(path: PathBuf) -> PathBuf {
+    path
 }
 
 impl HookInstaller for FsHookInstaller<'_> {

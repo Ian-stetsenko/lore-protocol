@@ -721,6 +721,45 @@ fn a_next_line_character_after_the_key_is_part_of_the_value_like_js() {
     );
 }
 
+// ---- JS regex `.` (Rust-only coverage) -------------------------------------
+// JS `.` stops at \r, U+2028 and U+2029, so a line with one mid-value is not a
+// trailer line.
+
+#[test]
+fn a_mid_line_carriage_return_is_not_part_of_a_trailer_value_like_js() {
+    assert_eq!(
+        parser().extract_trailer_block("feat: x\n\nLore-id: abcdef12\nConstraint: a\rb\n"),
+        ""
+    );
+    assert!(parser()
+        .parse("Constraint: a\rb", &no_custom())
+        .constraint
+        .is_empty());
+}
+
+#[test]
+fn a_line_or_paragraph_separator_is_not_part_of_a_trailer_value_like_js() {
+    for separator in ['\u{2028}', '\u{2029}'] {
+        let line = format!("Constraint: a{separator}b");
+        assert!(
+            parser().parse(&line, &no_custom()).constraint.is_empty(),
+            "{separator:?}"
+        );
+        assert!(!parser().contains_lore_trailers(&line), "{separator:?}");
+        assert_eq!(
+            parser().extract_trailer_block(&format!("feat: x\n\nLore-id: abcdef12\n{line}")),
+            "",
+            "{separator:?}"
+        );
+    }
+}
+
+#[test]
+fn a_continuation_line_with_a_mid_line_carriage_return_is_not_a_continuation() {
+    let result = parser().parse("Constraint: a\n  b\rc", &no_custom());
+    assert_eq!(result.constraint, strs(&["a"]));
+}
+
 // ---- find_invalid_enum_values ---------------------------------------------
 
 fn invalid(key: TrailerKey, value: &str) -> InvalidEnumValue {

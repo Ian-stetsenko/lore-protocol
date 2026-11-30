@@ -1,8 +1,11 @@
-//! JavaScript's whitespace class (`String.prototype.trim`, regex `\s`), for
-//! code that mirrors a TS `.trim()` or `\s`. Rust's `White_Space` set
-//! (`char::is_whitespace`, `str::trim`, regex `\s`) differs in two code
-//! points: it includes U+0085, which JS does not, and lacks U+FEFF (the
-//! byte-order mark), which JS includes.
+//! JavaScript text semantics that Rust's differ from, for code that mirrors
+//! a TS `.trim()` or regex:
+//! - whitespace (`String.prototype.trim`, regex `\s`): Rust's `White_Space`
+//!   set (`char::is_whitespace`, `str::trim`, regex `\s`) includes U+0085,
+//!   which JS does not, and lacks U+FEFF (the byte-order mark), which JS
+//!   includes;
+//! - regex `.`: JS stops at every line terminator (`\n`, `\r`, U+2028,
+//!   U+2029), the regex crate only at `\n`.
 //!
 //! Pure module: no I/O.
 
@@ -24,6 +27,9 @@ pub(crate) fn js_trim_end(value: &str) -> &str {
 
 /// JS regex `\s` as a regex-crate character class.
 pub(crate) const JS_WHITESPACE_CLASS: &str = r"[[\s\x{FEFF}]--\x{85}]";
+
+/// JS regex `.` (without the `s` flag) as a regex-crate character class.
+pub(crate) const JS_DOT_CLASS: &str = r"[^\n\r\x{2028}\x{2029}]";
 
 #[cfg(test)]
 mod tests {
@@ -54,6 +60,17 @@ mod tests {
         assert_eq!(js_trim("\u{85}feat: x\u{85}"), "\u{85}feat: x\u{85}");
         assert_eq!(js_trim_end("feat: x\u{FEFF}\n\n"), "feat: x");
         assert_eq!(js_trim_end(" feat\u{85}"), " feat\u{85}");
+    }
+
+    #[test]
+    fn dot_class_stops_at_every_js_line_terminator() {
+        let dot = Regex::new(&format!("^{JS_DOT_CLASS}$")).expect("valid regex");
+        for c in ['\n', '\r', '\u{2028}', '\u{2029}'] {
+            assert!(!dot.is_match(&c.to_string()), "{c:?}");
+        }
+        for c in ['x', ' ', '\t', '\u{85}', '\u{FEFF}'] {
+            assert!(dot.is_match(&c.to_string()), "{c:?}");
+        }
     }
 
     #[test]

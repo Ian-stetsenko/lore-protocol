@@ -4,7 +4,7 @@
 //! first occurrence parses with no radix; a repeat parses in the previous
 //! value's radix, which this port does not mirror (README delta).
 
-use super::js_whitespace::is_js_whitespace;
+use super::js_text::is_js_whitespace;
 
 /// The radix argument the TypeScript call site passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

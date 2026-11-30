@@ -426,6 +426,12 @@ fn hook_messages(repo: &Repo) {
         "msg-bom.txt",
         &format!("\u{FEFF}{intent}\r\n\r\nLore-id: abcdef12\r\nConfidence:\u{FEFF}high\r\n"),
     );
+    // A carriage return inside a trailer value: JS `.` stops there, so the
+    // block is not a trailer block.
+    repo.write(
+        "msg-mid-cr.txt",
+        "feat: x\n\nLore-id: abcdef12\nConstraint: a\rb\n",
+    );
     repo.write(
         "msg-nel.txt",
         &format!("{intent}\u{85}\n\nLore-id: abcdef12\nConfidence:\u{85}high\n"),
@@ -1183,6 +1189,7 @@ fn parity_for_validate_hook_mode() {
             case(&["validate", "--commit-msg-file", "msg-crlf.txt"]),
             case(&["validate", "--commit-msg-file", "msg-bom.txt", "--strict"]),
             case(&["validate", "--commit-msg-file", "msg-nel.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-mid-cr.txt"]),
             // An empty path (an unset hook variable) is an error rendered
             // through the formatter, not a fallback to range mode.
             case(&["validate", "--commit-msg-file", ""]),

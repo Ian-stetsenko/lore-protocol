@@ -17,7 +17,7 @@ use crate::interfaces::git_client::{GitClient, LogOptions, RawCommit};
 use crate::types::domain::{LoreAtom, LoreId, LoreTrailers, TrailerKey};
 use crate::types::query::PathQueryOptions;
 use crate::util::constants::is_valid_lore_id;
-use crate::util::js_whitespace::is_js_whitespace;
+use crate::util::js_text::is_js_whitespace;
 use crate::util::numeric_date::is_numeric_calendar_date;
 use crate::util::{LoreError, Result};
 

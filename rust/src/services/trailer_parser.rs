@@ -20,17 +20,19 @@ use crate::types::domain::{
     ConfidenceLevel, InvalidEnumValue, LoreTrailers, ReversibilityLevel, ScopeRiskLevel, TrailerKey,
 };
 use crate::util::constants::enum_values_for;
-use crate::util::js_whitespace::{js_trim, js_trim_end, JS_WHITESPACE_CLASS};
+use crate::util::js_text::{js_trim, js_trim_end, JS_DOT_CLASS, JS_WHITESPACE_CLASS};
 
-/// `\s` after the colon is JavaScript's whitespace class, as in TS.
+/// TS `/^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/` with JavaScript's `\s` and `.`,
+/// so a value with a mid-line `\r`, U+2028 or U+2029 is not a trailer.
 static TRAILER_LINE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^([A-Za-z][A-Za-z0-9-]*):{JS_WHITESPACE_CLASS}*(.*)$"
+        r"^([A-Za-z][A-Za-z0-9-]*):{JS_WHITESPACE_CLASS}*({JS_DOT_CLASS}*)$"
     ))
     .expect("valid regex")
 });
+/// TS `/^[ \t]+(.*)$/` with JavaScript's `.`.
 static CONTINUATION_LINE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[ \t]+(.*)$").expect("valid regex"));
+    LazyLock::new(|| Regex::new(&format!(r"^[ \t]+({JS_DOT_CLASS}*)$")).expect("valid regex"));
 static PARAGRAPH_BREAK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\n\n+").expect("valid regex"));
 /// Carriage returns that end a line: before a line feed or at the end of the

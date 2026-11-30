@@ -29,7 +29,7 @@ use crate::types::output::{
 use crate::util::constants::{
     EXIT_CODE_SUCCESS, EXIT_CODE_VALIDATION_ERROR, EXIT_CODE_VALIDATION_WARNINGS,
 };
-use crate::util::js_whitespace::js_trim;
+use crate::util::js_text::js_trim;
 use crate::util::{LoreError, Result};
 
 pub struct ValidateDeps<'a> {

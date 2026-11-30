@@ -9,9 +9,8 @@ import {
   SCOPE_RISK_VALUES,
   REVERSIBILITY_VALUES,
   LORE_ID_PATTERN,
-  ARRAY_TRAILER_KEYS,
-  MAX_TRAILER_VALUES,
 } from '../util/constants.js';
+import { findTrailerCountIssues } from './trailer-count-rule.js';
 
 export interface CommitInput {
   readonly intent: string;
@@ -171,17 +170,8 @@ export class CommitBuilder {
       });
     }
 
-    // 7. Too many values for one trailer (same rule and message as `lore validate`)
-    for (const key of ARRAY_TRAILER_KEYS) {
-      const count = input.trailers?.[key]?.length ?? 0;
-      if (count > MAX_TRAILER_VALUES) {
-        issues.push({
-          severity: 'warning',
-          rule: 'trailer-count',
-          message: `More than ${MAX_TRAILER_VALUES} values for ${key} (got ${count})`,
-        });
-      }
-    }
+    // 7. Too many values for one trailer (shared with `lore validate`)
+    issues.push(...findTrailerCountIssues((key) => input.trailers?.[key]?.length ?? 0));
 
     return issues;
   }

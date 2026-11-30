@@ -12,13 +12,17 @@ interface DateBounds {
 }
 
 /**
- * Values treated as dates without a ref lookup: ISO-dated (2026-01-31...),
- * digit-only (a year, a Unix timestamp or 20260131 -- git reads these as
- * dates, but rev-parse would match them as an abbreviated commit hash),
- * containing whitespace ("2 weeks ago"), or starting with "-" (never a ref,
- * and must not reach rev-parse as an option).
+ * Values treated as dates without a ref lookup, even when a ref of the same
+ * name exists (git log reads them as dates either way):
+ * - numeric dates with `-`, `/` or `.` separators, year first (2026-01-31,
+ *   2026/1/31, 2026.01.31...) or year last (31/01/2026, 01.31.2026...),
+ *   optionally followed by a time;
+ * - digit-only (a year, a Unix timestamp or 20260131 -- rev-parse would
+ *   match these as an abbreviated commit hash);
+ * - containing whitespace ("2 weeks ago");
+ * - starting with "-" (never a ref, and must not reach rev-parse as an option).
  */
-const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
+const NUMERIC_DATE_PREFIX = /^(?:\d{4}([-/.])\d{1,2}\1\d{1,2}|\d{1,2}([-/.])\d{1,2}\2\d{4})/;
 const DIGITS_ONLY = /^\d+$/;
 const WHITESPACE = /\s/;
 
@@ -473,7 +477,7 @@ export class AtomRepository {
   }
 
   private isUnambiguousDate(value: string): boolean {
-    return [ISO_DATE_PREFIX, DIGITS_ONLY, WHITESPACE].some((shape) => shape.test(value))
+    return [NUMERIC_DATE_PREFIX, DIGITS_ONLY, WHITESPACE].some((shape) => shape.test(value))
       || value.startsWith('-');
   }
 

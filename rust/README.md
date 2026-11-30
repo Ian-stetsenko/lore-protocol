@@ -104,17 +104,17 @@ Where the two implementations differ it is deliberate and listed here.
   An invalid `--limit` / `--max-commits` value is not a usage error in
   either CLI: it renders through the output formatter (a JSON envelope when
   the arguments contain `--json` or `--format=json`), as in TS.
-- **Non-numeric counts.** `validate --last` rejects a non-numeric value with
-  exit 1. TS parses it with a bare `parseInt`, so `--last abc` silently
-  becomes `NaN`, falls back to the default and exits 0, and `--last 3x`
-  means three. `trace --max-depth`, `stale --drift`, `stale --older-than`,
-  `--limit` and `--max-commits` match TS exactly: a strict parser whose error
-  renders through the output formatter, and a value starting with `-`
-  (`--max-depth -1`) is taken as the value, as Commander does. One edge
-  remains: Commander claims any global option (`--json`, `--format`,
-  `--no-color`, `--no-update-notifier`) before the subcommand sees it, so
-  `--limit --json` is "argument missing" usage text in TS and an
-  invalid-value error in Rust (exit 1 in both).
+- **Global options as option values.** Every count option matches TS:
+  `--limit`, `--max-commits`, `trace --max-depth` and the `stale` overrides
+  use the same strict parsers, and `validate --last` reads its value like
+  TS's bare `parseInt` (`3x` is 3; `abc` or `-1` falls back to the last
+  commit). A value starting with `-` is taken as the value, as Commander
+  does. One edge remains: Commander claims any global option (`--json`,
+  `--format`, `--no-color`, `--no-update-notifier`) before the subcommand
+  sees it, so `--limit --json` and `--last --json` are "argument missing"
+  usage text in TS. In Rust `--limit --json` is an invalid-value error
+  (exit 1 in both), and `--last --json` takes `--json` as a count of none
+  and validates the last commit in text form.
 - **Config arrays.** Array options in `.lore/config.toml` (for example
   `trailers.required`) keep only their string elements. The TypeScript loader
   kept the array as-is, untyped, so a non-string element reached the code that

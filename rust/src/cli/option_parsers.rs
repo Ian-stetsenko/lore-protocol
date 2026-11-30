@@ -7,6 +7,7 @@
 //! typed error lets the entry point tell these apart from clap's own usage
 //! errors and do the same.
 
+use std::convert::Infallible;
 use std::fmt;
 
 use crate::util::duration::parse_duration_ms;
@@ -68,6 +69,41 @@ pub fn parse_duration_option(value: &str) -> Result<String, InvalidOptionValue> 
     }
 }
 
+/// Whitespace as JavaScript's `TrimStart` sees it: Rust's `White_Space` set
+/// minus U+0085 (not JS whitespace) plus U+FEFF (JS whitespace).
+fn is_js_whitespace(c: char) -> bool {
+    c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}')
+}
+
+/// A count parsed the way TS's bare `parseInt` coercer (`validate --last`)
+/// reads it, reduced to what the caller uses: the positive count, or 0 when
+/// JS would yield `NaN`, zero or a negative number.
+///
+/// Mirrors `parseInt(value)` with no radix: leading JS whitespace is skipped,
+/// an optional sign is read, `0x`/`0X` switches to hexadecimal, and the
+/// longest run of digits is taken, ignoring whatever follows (`3x` is 3).
+/// Never fails, like the TS coercer; a value beyond `usize` saturates.
+pub fn parse_js_int_count(value: &str) -> Result<usize, Infallible> {
+    let unsigned = value.trim_start_matches(is_js_whitespace);
+    let (is_negative, unsigned) = match unsigned.as_bytes().first() {
+        Some(b'-') => (true, &unsigned[1..]),
+        Some(b'+') => (false, &unsigned[1..]),
+        _ => (false, unsigned),
+    };
+    let (radix, digits) = match unsigned.get(..2) {
+        Some("0x" | "0X") => (16, &unsigned[2..]),
+        _ => (10, unsigned),
+    };
+    let digit_count = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    let digits = &digits[..digit_count];
+    if is_negative || digits.is_empty() {
+        return Ok(0);
+    }
+    Ok(usize::from_str_radix(digits, radix).unwrap_or(usize::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,9 +157,37 @@ mod tests {
     }
 
     #[test]
+    fn js_int_count_reads_a_leading_number_like_parse_int() {
+        for (value, expected) in [
+            ("4", 4),
+            ("007", 7),
+            ("3x", 3),
+            ("+2", 2),
+            (" \t\n2", 2),
+            ("\u{FEFF}\u{A0}5", 5),
+            ("1e3", 1),
+            ("1.9", 1),
+            ("0x10", 16),
+            ("0XfF", 255),
+        ] {
+            assert_eq!(parse_js_int_count(value), Ok(expected), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn js_int_count_is_zero_where_parse_int_is_nan_or_not_positive() {
+        for value in [
+            "", "abc", "-1", "-0x2", "0", "-", "0x", "--strict", "\u{85}3", "\u{663}",
+        ] {
+            assert_eq!(parse_js_int_count(value), Ok(0), "{value:?}");
+        }
+    }
+
+    #[test]
     fn values_beyond_usize_saturate_like_js_numbers() {
         let huge = "99999999999999999999999";
         assert_eq!(parse_non_negative_int(huge), Ok(usize::MAX));
         assert_eq!(parse_positive_int(huge), Ok(usize::MAX));
+        assert_eq!(parse_js_int_count(huge), Ok(usize::MAX));
     }
 }

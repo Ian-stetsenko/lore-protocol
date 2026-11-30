@@ -124,6 +124,20 @@ fn keeps_the_default_last_commit_and_last_behavior() {
     assert_eq!(log_args(&last), vec![vec!["-3".to_owned()]]);
 }
 
+#[test]
+fn reads_last_like_parse_int_and_falls_back_to_the_last_commit_on_nan() {
+    for (value, expected) in [
+        ("3x", "-3"),
+        ("abc", "-1"),
+        ("-1", "-1"),
+        ("--strict", "-1"),
+    ] {
+        let git = MockGitClient::new();
+        run_validate(&git, &["--last", value]).expect("validates");
+        assert_eq!(log_args(&git), vec![vec![expected.to_owned()]], "{value:?}");
+    }
+}
+
 // ---- empty range values follow JS truthiness (Rust-only coverage) ---------
 
 #[test]

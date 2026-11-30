@@ -13,7 +13,8 @@ use crate::types::commit_input::CommitCommandOptions;
 mod option_parsers;
 
 pub use option_parsers::{
-    parse_duration_option, parse_non_negative_int, parse_positive_int, InvalidOptionValue,
+    parse_duration_option, parse_js_int_count, parse_non_negative_int, parse_positive_int,
+    InvalidOptionValue,
 };
 
 #[derive(Parser, Debug, Clone)]
@@ -370,8 +371,15 @@ pub struct ValidateArgs {
     #[arg(long, value_name = "ref")]
     pub from: Option<String>,
 
+    // Read leniently, as TS's bare `parseInt` does: `3x` is 3, and a value
+    // with no leading number (`abc`, `-1`) is 0, which means the default.
     /// Validate the last N commits
-    #[arg(long, value_name = "n")]
+    #[arg(
+        long,
+        value_name = "n",
+        value_parser = parse_js_int_count,
+        allow_hyphen_values = true
+    )]
     pub last: Option<usize>,
 
     /// Treat warnings as errors

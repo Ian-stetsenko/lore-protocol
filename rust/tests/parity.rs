@@ -848,9 +848,11 @@ fn parity_for_errors_and_usage() {
         case(&["trace", "aaaa1111", "--max-depth", "-1"]),
         case(&["trace", "aaaa1111", "--max-depth", "1.5"]),
         case(&["log", "--limit", "-1"]),
-        // Not compared: `validate --last` with a non-numeric value. TS parses
-        // it with a bare parseInt, so `abc` silently becomes NaN and exits 0;
-        // Rust rejects it as a usage error (exit 1). Documented in README.md.
+        // `--last` is a bare parseInt in TS: NaN and negatives mean the
+        // default, a leading number wins over trailing characters.
+        case(&["validate", "--last", "abc"]),
+        case(&["validate", "--last", "-1"]),
+        case(&["validate", "--last", "3x"]),
     ]);
     // The two-argument `--format json` form: TS's top-level handler only
     // recognises `--json` and `--format=json`.

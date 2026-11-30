@@ -162,7 +162,7 @@ mod ask_choice {
 
     #[test]
     fn reprompts_on_invalid_input() {
-        let (p, out) = prompt("0\n7\nnope\n1\n");
+        let (p, out) = prompt("0\n-2\n7\nnope\n1\n");
 
         let chosen = p.ask_choice("Confidence:", &CHOICES).unwrap();
 
@@ -171,9 +171,9 @@ mod ask_choice {
         assert_eq!(
             text.matches("Invalid choice. Please enter 1-3 or the exact value.\n")
                 .count(),
-            3
+            4
         );
-        assert_eq!(text.matches("Choice (number): ").count(), 4);
+        assert_eq!(text.matches("Choice (number): ").count(), 5);
     }
 
     #[test]

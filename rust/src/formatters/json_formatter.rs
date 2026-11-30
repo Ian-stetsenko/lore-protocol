@@ -86,10 +86,11 @@ impl JsonFormatter {
 
 /// `JSON.stringify(value, null, 2)`.
 ///
-/// Serialising these plain values cannot fail; an empty string is returned
-/// rather than panicking if it somehow does.
+/// Serialising a `serde_json::Value` cannot fail (its map keys are always
+/// strings); a failure would be a bug, so it panics rather than print an
+/// empty document with exit 0.
 fn stringify(value: &Value) -> String {
-    serde_json::to_string_pretty(value).unwrap_or_default()
+    serde_json::to_string_pretty(value).expect("serde_json::Value always serialises")
 }
 
 /// JS `Date.prototype.toISOString()`: `2025-01-15T10:00:00.000Z`.

@@ -100,6 +100,12 @@ impl TerminalPrompt {
         let value: i64 = digits.parse().ok()?;
         Some(if negative { -value } else { value })
     }
+
+    /// The choice at a 1-based `number`; `None` when it is out of range.
+    fn choice_by_number<'c>(choices: &[&'c str], number: i64) -> Option<&'c str> {
+        let index = usize::try_from(number.checked_sub(1)?).ok()?;
+        choices.get(index).copied()
+    }
 }
 
 impl Prompt for TerminalPrompt {
@@ -159,11 +165,10 @@ impl Prompt for TerminalPrompt {
             };
             let trimmed = answer.trim();
 
-            if let Some(n) = Self::parse_int_prefix(trimmed) {
-                let index = n - 1;
-                if index >= 0 && (index as usize) < choices.len() {
-                    return Ok(choices[index as usize].to_owned());
-                }
+            if let Some(choice) = Self::parse_int_prefix(trimmed)
+                .and_then(|number| Self::choice_by_number(choices, number))
+            {
+                return Ok(choice.to_owned());
             }
 
             // Also accept the exact value (case-insensitively).

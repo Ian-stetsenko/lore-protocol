@@ -444,6 +444,28 @@ mod rule_7_message_line_count {
 
         assert!(find(&results[0], "message-length").is_none());
     }
+
+    // Rust-only coverage: blocks are tested for content with JS `trim`.
+    #[test]
+    fn counts_blocks_whose_content_is_only_js_whitespace_as_empty() {
+        let h = Harness::with_config(LoreConfig {
+            validation: ValidationConfig {
+                max_message_lines: 3,
+                ..ValidationConfig::default()
+            },
+            ..LoreConfig::default()
+        });
+
+        // A byte-order mark is JS whitespace: no body block.
+        // 1 subject + 1 blank + 1 trailer = 3
+        let bom = h.validate(&[raw_commit().body("\u{FEFF}").build()]);
+        assert!(find(&bom[0], "message-length").is_none());
+
+        // U+0085 is not: 1 subject + 1 blank + 1 body + 1 blank + 1 trailer = 5
+        let next_line = h.validate(&[raw_commit().body("\u{85}").build()]);
+        let issue = find(&next_line[0], "message-length").expect("message-length issue");
+        assert_eq!(issue.message, "Message exceeds 3 lines (got 5)");
+    }
 }
 
 // ---------------------------------------------------------------------------

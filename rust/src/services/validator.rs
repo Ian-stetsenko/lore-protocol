@@ -8,6 +8,7 @@ use crate::types::config::LoreConfig;
 use crate::types::domain::{InvalidEnumValue, LoreTrailers, TrailerKey};
 use crate::types::output::{CommitValidationResult, Severity, ValidationIssue};
 use crate::util::constants::{enum_values_for, is_valid_lore_id};
+use crate::util::js_text::js_trim;
 use crate::util::Result;
 
 use super::atom_repository::AtomRepository;
@@ -179,11 +180,11 @@ impl<'a> Validator<'a> {
     /// trailer lines) when each block is non-empty.
     fn count_message_lines(commit: &RawCommit) -> usize {
         let mut count = 1; // subject line
-        if !commit.body.trim().is_empty() {
+        if !js_trim(&commit.body).is_empty() {
             count += 1; // blank line between subject and body
             count += commit.body.split('\n').count();
         }
-        if !commit.trailers.trim().is_empty() {
+        if !js_trim(&commit.trailers).is_empty() {
             count += 1; // blank line before trailers
             count += commit.trailers.split('\n').count();
         }

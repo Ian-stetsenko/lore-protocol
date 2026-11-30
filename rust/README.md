@@ -164,13 +164,17 @@ Where the two implementations differ it is deliberate and listed here.
   (`3.5`, `-1`) falls back to the default; TS accepts any number.
 - **Invalid UTF-8 commit input.** `commit --file` or stdin that is not UTF-8
   exits 1 with an I/O error; TS decodes it with replacement characters.
-- **Whitespace class.** JavaScript's whitespace (`\s`, `trim`) includes
-  U+FEFF but not U+0085; Rust's `White_Space` is the reverse. The
-  hook-mode subject, the trailer parser (after a trailer key, value trims,
-  blank lines) and the `--since` / `--until` date check use the JS class,
-  so they match TS. Elsewhere (git output, interactive prompts, the
-  empty-intent check) Rust's class applies, so those two code points are
-  treated differently there.
+- **Whitespace and line terminators.** JavaScript's whitespace (`\s`,
+  `trim`) includes U+FEFF but not U+0085; Rust's `White_Space` is the
+  reverse. JavaScript's regex `.` stops at `\r`, U+2028 and U+2029; the
+  regex crate's stops only at `\n`. The hook-mode subject, the trailer
+  parser (trailer and continuation lines, value trims, blank lines), the
+  validator's message line count and the `--since` / `--until` date check
+  use the JavaScript rules, so they match TS. Rust's rules still apply to
+  parsing git output (`GitClient`, author dates, splitting the body from
+  the trailers), `path:line` arguments, interactive prompt answers, the
+  empty-intent check in `lore commit` and the bodies `lore squash` merges,
+  so those code points are treated differently there.
 - **Unparsable git output.** A `git blame` line number that is not numeric
   skips that line (TS kept `NaN`), and a non-numeric `rev-list --count` is a
   git error, exit 2 (TS reported a `NaN` drift count).

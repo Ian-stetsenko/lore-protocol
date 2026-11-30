@@ -4,6 +4,7 @@ import type { LoreAtom, LoreId, LoreTrailers } from '../types/domain.js';
 import type { TrailerParser } from '../services/trailer-parser.js';
 import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
 import { GitError, LoreError } from '../util/errors.js';
+import { isNumericCalendarDate } from '../util/numeric-date.js';
 
 /** Date-bound values carried by query options (`--since` / `--until`). */
 interface DateBounds {
@@ -11,44 +12,8 @@ interface DateBounds {
   readonly until?: string | null;
 }
 
-/**
- * The whole value: year-first (2026-01-31, 2026/1/31, 2026.01.31) or
- * year-last (31/01/2026, 01.31.2026) with one separator used twice, then an
- * optional `T` time (10:00, 10:00:00, fractional seconds, Z or an offset).
- * Anchored, so a ref such as 2026.01.31-rc1 does not match.
- */
-const NUMERIC_DATE = /^(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?:T\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-const YEAR_DIGITS = 4;
-const MAX_MONTH = 12;
-const MAX_DAY = 31;
 const DIGITS_ONLY = /^\d+$/;
 const WHITESPACE = /\s/;
-
-const isMonth = (value: number): boolean => value >= 1 && value <= MAX_MONTH;
-const isDay = (value: number): boolean => value >= 1 && value <= MAX_DAY;
-
-/**
- * True for a numeric date whose month is 1-12 and day 1-31. Year-last dates
- * may be month-first or day-first (git picks the order), so at least one of
- * the two readings must be valid. A shape such as CalVer 2024.1.0 or 2024.13.01 is not a date:
- * it goes through the ref lookup, because git would silently read it as some
- * other day.
- */
-function isNumericCalendarDate(value: string): boolean {
-  const match = NUMERIC_DATE.exec(value);
-  if (!match) {
-    return false;
-  }
-  const [, first, , middle, last] = match;
-  if (first.length === YEAR_DIGITS && last.length <= 2) {
-    return isMonth(Number(middle)) && isDay(Number(last));
-  }
-  if (last.length === YEAR_DIGITS && first.length <= 2) {
-    const [firstNumber, middleNumber] = [Number(first), Number(middle)];
-    return (isMonth(firstNumber) && isDay(middleNumber)) || (isDay(firstNumber) && isMonth(middleNumber));
-  }
-  return false;
-}
 
 /**
  * Retrieves LoreAtoms from git history.
@@ -503,7 +468,7 @@ export class AtomRepository {
   /**
    * Values treated as dates without a ref lookup, even when a ref of the same
    * name exists (git log reads them as dates either way):
-   * - a calendar date with `-`, `/` or `.` separators (see isNumericCalendarDate);
+   * - a numeric date git reads as exactly that day (see isNumericCalendarDate);
    * - digit-only (a year, a Unix timestamp or 20260131 -- rev-parse would
    *   match these as an abbreviated commit hash);
    * - containing whitespace ("2 weeks ago");

@@ -1142,6 +1142,8 @@ describe('AtomRepository --since / --until ref rejection', () => {
     '1.2.3', '2026.1', 'release/2026-01-31', 'v2026.01.31', '2026-01',
     '2024.1.0', '2024.13.01', '2024/00/10', '13.13.2026', '00/01/2026',
     '2026.01.31-rc1', '2026/01/31-hotfix', '2026-01-31-hotfix', '2026-01-31T10', '2026.01/31',
+    // git reads these as a different day or ignores the time (see tests/unit/util/numeric-date.test.ts)
+    '2026-02-31', '1969-12-31', '0000-01-01', '2026-01-31T99:99', '12/31/2098', '12.31.2098',
   ])(
     'should still look up %j, which is not a full numeric date',
     async (value) => {

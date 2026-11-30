@@ -189,6 +189,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository`, `CommitBuilder`, `Validator`, `why.ts`, `main.ts`.
 - **Key methods**: `parse()`, `serialize()`, `containsLoreTrailers()`, `extractTrailerBlock()`, `findInvalidEnumValues()`.
 - **Enum handling**: `parse()` drops enum values it does not recognise (they become `null`), so query output never shows them. `findInvalidEnumValues()` reads the raw block and returns each Confidence / Scope-risk / Reversibility line whose trimmed value is not allowed (case-sensitive, empty reported as `""`), in document order; `Validator` Rule 4 (`invalid-enum`) is built on it.
+- **Line endings**: every method that reads message text (`parse()`, `extractTrailerBlock()`, `containsLoreTrailers()`, `findInvalidEnumValues()`) accepts LF or CRLF: carriage returns before a line feed or at the end are dropped first, so callers (hook-mode message files, `git log` output) pass text as-is.
 
 #### `src/services/path-resolver.ts`
 - **Contains**: `PathResolver` class.

@@ -620,6 +620,13 @@ describe('TrailerParser', () => {
       expect(parser.extractTrailerBlock('feat: x\n\nLore-id: a1b2c3d4\r')).toBe('Lore-id: a1b2c3d4');
     });
 
+    it('should accept repeated carriage returns before a line feed', () => {
+      const result = parser.parse('Lore-id: abcd1234\r\r\nConfidence: high\r\n', []);
+      expect(result['Lore-id']).toBe('abcd1234');
+      expect(result.Confidence).toBe('high');
+      expect(parser.extractTrailerBlock('feat: x\r\r\n\r\r\nLore-id: abcd1234\r\r\n')).toBe('Lore-id: abcd1234');
+    });
+
     it('should report invalid enum values in a CRLF block', () => {
       expect(parser.findInvalidEnumValues('Lore-id: a1b2c3d4\r\nConfidence: very\r\n')).toEqual([
         { key: 'Confidence', value: 'very' },

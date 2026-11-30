@@ -20,16 +20,16 @@ import {
 const TRAILER_LINE_PATTERN = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/;
 const CONTINUATION_LINE_PATTERN = /^[ \t]+(.*)$/;
 
-/** A carriage return that ends a line: before a line feed or at the end of the text. */
-const LINE_ENDING_CARRIAGE_RETURN = /\r(?=\n|$)/g;
+/** Carriage returns that end a line: before a line feed or at the end of the text. */
+const LINE_ENDING_CARRIAGE_RETURNS = /\r+(?=\n|$)/g;
 
 /**
- * Convert CRLF line endings (and a lone trailing CR) to LF. Messages written
+ * Convert CRLF line endings (also CRCRLF and a lone trailing CR) to LF. Messages written
  * on Windows reach the parser with CRLF; `.` and `$` in the line patterns stop
  * at `\r`, so without this no trailer line matches. Only line-ending CRs go.
  */
 function normalizeLineEndings(text: string): string {
-  return text.replace(LINE_ENDING_CARRIAGE_RETURN, '');
+  return text.replace(LINE_ENDING_CARRIAGE_RETURNS, '');
 }
 
 /**

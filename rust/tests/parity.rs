@@ -548,10 +548,10 @@ fn all_messages(repo: &Repo) -> String {
 static JSON_PARSE_ERROR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(Commit input is not valid JSON: )[^"\n]*"#).unwrap());
 
-fn normalise(text: &str, repo: &Repo, compare: Compare, known: &KnownHistory) -> String {
+fn normalise(text: &str, roots: &[String], compare: Compare, known: &KnownHistory) -> String {
     let mut text = text.to_owned();
-    for root in repo_roots(repo) {
-        text = text.replace(&root, "<repo>");
+    for root in roots {
+        text = text.replace(root, "<repo>");
     }
     text = JSON_PARSE_ERROR
         .replace_all(&text, "${1}<parser message>")
@@ -578,12 +578,28 @@ fn repository_state(repo: &Repo) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// The repository path as given and as resolved (macOS `/var` -> `/private/var`).
+/// Every spelling of the repository root a CLI may print, longest first so
+/// no spelling is replaced inside a longer one: the path as given, as
+/// resolved (macOS `/var` -> `/private/var`), and as git reports it. On
+/// Windows git prints the long name with forward slashes (the temp dir may
+/// be an 8.3 short name), and Node's `path.join` re-spells that with
+/// backslashes.
 fn repo_roots(repo: &Repo) -> Vec<String> {
     let mut roots = vec![repo.path().display().to_string()];
     if let Ok(real) = repo.path().canonicalize() {
-        roots.insert(0, real.display().to_string());
+        let real = real.display().to_string();
+        roots.push(real.trim_start_matches(r"\\?\").to_owned());
     }
+    let toplevel = repo.git(&["rev-parse", "--show-toplevel"]);
+    let toplevel = toplevel.trim();
+    if !toplevel.is_empty() {
+        roots.push(toplevel.to_owned());
+        if cfg!(windows) {
+            roots.push(toplevel.replace('/', "\\"));
+        }
+    }
+    roots.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    roots.dedup();
     roots
 }
 
@@ -601,6 +617,8 @@ fn compare_case(ts_cli: &Path, fixture: Fixture, case: &Case) -> Vec<String> {
     );
     // Identical fixtures share one known history.
     let known = KnownHistory::of(&ts_repo);
+    let ts_roots = repo_roots(&ts_repo);
+    let rust_roots = repo_roots(&rust_repo);
 
     let ts = run_ts(ts_cli, &ts_repo, case);
     let rust = run_rust(&rust_repo, case);
@@ -610,8 +628,8 @@ fn compare_case(ts_cli: &Path, fixture: Fixture, case: &Case) -> Vec<String> {
         diffs.push(format!("exit code: TS {:?}, Rust {:?}", ts.code, rust.code));
     }
     let mut compare_text = |what: &str, ts_text: &str, rust_text: &str| {
-        let ts_text = normalise(ts_text, &ts_repo, case.compare, &known);
-        let rust_text = normalise(rust_text, &rust_repo, case.compare, &known);
+        let ts_text = normalise(ts_text, &ts_roots, case.compare, &known);
+        let rust_text = normalise(rust_text, &rust_roots, case.compare, &known);
         if ts_text != rust_text {
             diffs.push(format!(
                 "{what} differs\n--- TS\n{ts_text}\n--- Rust\n{rust_text}"

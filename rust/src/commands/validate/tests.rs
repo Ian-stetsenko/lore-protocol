@@ -30,6 +30,12 @@ fn git_returning(hash: &str) -> MockGitClient {
 
 /// Runs `lore validate <args>` and returns the JSON validation result.
 fn run_validate(git: &MockGitClient, args: &[&str]) -> Result<Value> {
+    run_validate_with_exit_code(git, args).map(|(result, _)| result)
+}
+
+/// Runs `lore validate <args>` and returns the JSON validation result and the
+/// exit code.
+fn run_validate_with_exit_code(git: &MockGitClient, args: &[&str]) -> Result<(Value, i32)> {
     let parser = TrailerParser::new();
     let repo = AtomRepository::new(git, &parser, Vec::new());
     let config = LoreConfig::default();
@@ -44,9 +50,12 @@ fn run_validate(git: &MockGitClient, args: &[&str]) -> Result<Value> {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut io = Io::new(&mut out, &mut err);
-    run(&parse(args).expect("valid args"), &deps, &mut io)?;
+    let exit_code = run(&parse(args).expect("valid args"), &deps, &mut io)?;
     assert!(err.is_empty(), "stderr: {}", String::from_utf8_lossy(&err));
-    Ok(serde_json::from_slice(&out).expect("json output"))
+    Ok((
+        serde_json::from_slice(&out).expect("json output"),
+        exit_code,
+    ))
 }
 
 fn log_args(git: &MockGitClient) -> Vec<Vec<String>> {
@@ -186,4 +195,76 @@ fn range_mode_still_exits_2_on_warnings_only() {
 #[test]
 fn range_mode_still_exits_1_on_errors() {
     assert_eq!(resolve_exit_code(1, 0, false), EXIT_CODE_VALIDATION_ERROR);
+}
+
+// ---- hook mode with CRLF line endings --------------------------------------
+// Port of `tests/unit/commands/validate-crlf.test.ts`: editors on Windows
+// write CRLF; the trailer block used to go undetected, so a valid message
+// failed with `[lore-id-present]` and blocked the commit. Real TrailerParser
+// and Validator; git is never called in hook mode, and the message has no
+// reference trailers, so the repository is never queried.
+mod crlf {
+    use super::*;
+
+    const LF_MESSAGE: &str = "feat(hooks): validate a message written on Windows\n\
+\n\
+Body paragraph.\n\
+\n\
+Lore-id: abcd1234\n\
+Constraint: Must accept CRLF\n\
+Confidence: high\n";
+
+    fn validate_file(content: &str) -> (Value, i32) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("MSG");
+        std::fs::write(&path, content).expect("write message file");
+        let git = MockGitClient::new();
+
+        let result = run_validate_with_exit_code(
+            &git,
+            &["--commit-msg-file", path.to_str().expect("utf-8 path")],
+        )
+        .expect("validates");
+
+        assert_eq!(git.log_call_count(), 0, "hook mode never runs git log");
+        result
+    }
+
+    /// The validation result without `results[].commit` and `.date`, which
+    /// hook mode fills with `(pending)` and the current time.
+    fn without_time(mut result: Value) -> Value {
+        for commit in result["results"].as_array_mut().expect("results") {
+            commit.as_object_mut().expect("result").remove("date");
+        }
+        result
+    }
+
+    #[test]
+    fn accepts_a_crlf_message_file_exactly_like_the_lf_one() {
+        let (lf, lf_exit_code) = validate_file(LF_MESSAGE);
+        let (crlf, crlf_exit_code) = validate_file(&LF_MESSAGE.replace('\n', "\r\n"));
+
+        assert_eq!(lf["valid"], true);
+        assert_eq!(without_time(crlf.clone()), without_time(lf));
+        assert_eq!(crlf["results"][0]["lore_id"], "abcd1234");
+        assert_eq!(lf_exit_code, EXIT_CODE_SUCCESS);
+        assert_eq!(crlf_exit_code, EXIT_CODE_SUCCESS);
+    }
+
+    #[test]
+    fn does_not_count_the_cr_in_the_intent_length() {
+        let max_length = LoreConfig::default().validation.intent_max_length;
+        let intent = format!("feat: {}", "x".repeat(max_length - "feat: ".len()));
+        let message = format!("{intent}\r\n\r\nLore-id: abcd1234\r\n");
+
+        let (result, _) = validate_file(&message);
+
+        let rules: Vec<&Value> = result["results"][0]["issues"]
+            .as_array()
+            .expect("issues")
+            .iter()
+            .map(|issue| &issue["rule"])
+            .collect();
+        assert!(!rules.contains(&&Value::from("intent-length")), "{rules:?}");
+    }
 }

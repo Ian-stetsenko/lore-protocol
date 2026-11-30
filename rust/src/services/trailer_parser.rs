@@ -5,7 +5,11 @@
 //! issues: `parse` silently drops invalid enum values, and
 //! [`TrailerParser::find_invalid_enum_values`] lists them for the
 //! `Validator`.
+//!
+//! Every method that reads message text accepts LF or CRLF line endings, so
+//! callers (hook-mode message files, `git log` output) need not normalise.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -23,6 +27,19 @@ static CONTINUATION_LINE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]+(.*)$").expect("valid regex"));
 static PARAGRAPH_BREAK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\n\n+").expect("valid regex"));
+/// Carriage returns that end a line: before a line feed or at the end of the
+/// text. The line ending is captured because the regex crate has no
+/// lookahead (TS: `/\r+(?=\n|$)/g`).
+static LINE_ENDING_CARRIAGE_RETURNS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\r+(\n|$)").expect("valid regex"));
+
+/// Convert CRLF line endings (also CRCRLF and a lone trailing CR) to LF.
+/// Messages written on Windows reach the parser with CRLF; without this the
+/// paragraph split misses the trailer block and every value keeps a `\r`.
+/// Only line-ending CRs go.
+fn normalize_line_endings(text: &str) -> Cow<'_, str> {
+    LINE_ENDING_CARRIAGE_RETURNS.replace_all(text, "${1}")
+}
 
 /// A `Key: value` pair extracted from a trailer block, with continuation
 /// lines already folded in.
@@ -51,7 +68,9 @@ impl TrailerParser {
         let mut trailers = LoreTrailers::default();
         let mut custom: IndexMap<String, Vec<String>> = IndexMap::new();
 
-        for TrailerEntry { key, value } in self.parse_lines_to_entries(raw_trailers.split('\n')) {
+        for TrailerEntry { key, value } in
+            self.parse_lines_to_entries(split_lines(raw_trailers).iter().map(String::as_str))
+        {
             let value = value.trim();
             match TrailerKey::parse(&key) {
                 Some(TrailerKey::LoreId) => trailers.lore_id = value.to_owned(),
@@ -95,7 +114,7 @@ impl TrailerParser {
     ///
     /// `parse` drops such values, so validation must inspect the raw block.
     pub fn find_invalid_enum_values(&self, raw_trailers: &str) -> Vec<InvalidEnumValue> {
-        self.parse_lines_to_entries(raw_trailers.split('\n'))
+        self.parse_lines_to_entries(split_lines(raw_trailers).iter().map(String::as_str))
             .into_iter()
             .filter_map(|TrailerEntry { key, value }| {
                 let key = TrailerKey::parse(&key)?;
@@ -143,7 +162,7 @@ impl TrailerParser {
 
     /// Whether any line of `text` is a trailer with a known Lore key.
     pub fn contains_lore_trailers(&self, text: &str) -> bool {
-        text.split('\n').any(|line| {
+        split_lines(text).iter().any(|line| {
             TRAILER_LINE_PATTERN
                 .captures(line)
                 .map(|c| TrailerKey::parse(&c[1]).is_some())
@@ -156,7 +175,8 @@ impl TrailerParser {
     /// Returns an empty string when the last paragraph has no `Key: Value`
     /// line or contains a line that is neither a trailer nor a continuation.
     pub fn extract_trailer_block(&self, full_message: &str) -> String {
-        let trimmed = full_message.trim_end();
+        let normalized = normalize_line_endings(full_message);
+        let trimmed = normalized.trim_end();
         if trimmed.is_empty() {
             return String::new();
         }
@@ -211,6 +231,14 @@ impl TrailerParser {
 
         entries
     }
+}
+
+/// Split message text into lines, accepting LF or CRLF line endings.
+fn split_lines(text: &str) -> Vec<String> {
+    normalize_line_endings(text)
+        .split('\n')
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

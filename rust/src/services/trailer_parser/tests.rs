@@ -619,6 +619,82 @@ fn extract_should_handle_trailer_block_with_continuation_lines() {
     assert!(result.contains("  that continues here"));
 }
 
+// ---- CRLF line endings ----------------------------------------------------
+
+const CRLF_TEST_LF_MESSAGE: &str = "feat(db): add connection pooling\n\
+\n\
+Added PgBouncer-based connection pooling.\n\
+\n\
+Lore-id: a1b2c3d4\n\
+Constraint: PostgreSQL >= 14\n  continued on the next line\n\
+Confidence: high";
+
+fn crlf(text: &str) -> String {
+    text.replace('\n', "\r\n")
+}
+
+#[test]
+fn crlf_extracts_the_same_trailer_block_as_lf() {
+    let crlf_message = format!("{}\r\n", crlf(CRLF_TEST_LF_MESSAGE));
+    assert_eq!(
+        parser().extract_trailer_block(&crlf_message),
+        parser().extract_trailer_block(CRLF_TEST_LF_MESSAGE)
+    );
+}
+
+#[test]
+fn crlf_trailer_block_parses_like_its_lf_equivalent() {
+    let lf_block = parser().extract_trailer_block(CRLF_TEST_LF_MESSAGE);
+    let result = parser().parse(&crlf(&lf_block), &no_custom());
+    assert_eq!(result, parser().parse(&lf_block, &no_custom()));
+    assert_eq!(result.lore_id, "a1b2c3d4");
+    assert_eq!(
+        result.constraint,
+        strs(&["PostgreSQL >= 14 continued on the next line"])
+    );
+    assert_eq!(result.confidence, Some(ConfidenceLevel::High));
+}
+
+#[test]
+fn crlf_accepts_a_lone_trailing_carriage_return() {
+    assert_eq!(
+        parser().parse("Lore-id: a1b2c3d4\r", &no_custom()).lore_id,
+        "a1b2c3d4"
+    );
+    assert_eq!(
+        parser().extract_trailer_block("feat: x\n\nLore-id: a1b2c3d4\r"),
+        "Lore-id: a1b2c3d4"
+    );
+}
+
+#[test]
+fn crlf_accepts_repeated_carriage_returns_before_a_line_feed() {
+    let result = parser().parse("Lore-id: abcd1234\r\r\nConfidence: high\r\n", &no_custom());
+    assert_eq!(result.lore_id, "abcd1234");
+    assert_eq!(result.confidence, Some(ConfidenceLevel::High));
+    assert_eq!(
+        parser().extract_trailer_block("feat: x\r\r\n\r\r\nLore-id: abcd1234\r\r\n"),
+        "Lore-id: abcd1234"
+    );
+}
+
+#[test]
+fn crlf_reports_invalid_enum_values_in_a_crlf_block() {
+    assert_eq!(
+        parser().find_invalid_enum_values("Lore-id: a1b2c3d4\r\nConfidence: very\r\n"),
+        vec![invalid(TrailerKey::Confidence, "very")]
+    );
+    assert_eq!(
+        parser().find_invalid_enum_values("Confidence: high\r\n"),
+        vec![]
+    );
+}
+
+#[test]
+fn crlf_detects_lore_trailers_in_crlf_text() {
+    assert!(parser().contains_lore_trailers(&crlf(CRLF_TEST_LF_MESSAGE)));
+}
+
 // ---- find_invalid_enum_values ---------------------------------------------
 
 fn invalid(key: TrailerKey, value: &str) -> InvalidEnumValue {

@@ -30,6 +30,18 @@ fn should_return_lore_id_when_head_has_lore_trailers() {
 }
 
 #[test]
+fn should_return_lore_id_when_head_message_has_crlf_line_endings_cleanup_verbatim() {
+    let message = "feat: add login flow\r\n\r\nLore-id: a1b2c3d4\r\nConfidence: high";
+
+    let git = git_with_head(message);
+    let reader = HeadLoreIdReader::new(&git, &PARSER);
+
+    let result = reader.read();
+
+    assert_eq!(result, Some("a1b2c3d4".to_owned()));
+}
+
+#[test]
 fn should_return_null_when_head_has_no_trailers() {
     let git = git_with_head("feat: simple commit with no trailers");
     let reader = HeadLoreIdReader::new(&git, &PARSER);

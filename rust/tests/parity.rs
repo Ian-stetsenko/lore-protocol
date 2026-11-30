@@ -402,6 +402,11 @@ fn hook_messages(repo: &Repo) {
         "feat: dangling\n\nLore-id: abcdef12\nRelated: ffff9999\n",
     );
     repo.write("msg-error.txt", "feat: no trailers\n");
+    // Written by a Windows editor: CRLF line endings throughout.
+    repo.write(
+        "msg-crlf.txt",
+        "feat: written on windows\r\n\r\nBody.\r\n\r\nLore-id: abcdef12\r\nConfidence: high\r\n",
+    );
 }
 
 // ---- running ---------------------------------------------------------------
@@ -1133,6 +1138,7 @@ fn parity_for_validate_hook_mode() {
             case(&["validate", "--commit-msg-file", "msg-warn.txt"]),
             case(&["validate", "--commit-msg-file", "msg-warn.txt", "--strict"]),
             case(&["validate", "--commit-msg-file", "msg-error.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-crlf.txt"]),
             // Not compared: `--commit-msg-file ""`. TS falls back to range
             // mode (exit 0/1/2), Rust reports a clap usage error (exit 1);
             // listed under "Behavioural notes" in rust/README.md.

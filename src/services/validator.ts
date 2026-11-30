@@ -6,9 +6,9 @@ import type { CommitValidationResult, ValidationIssue } from '../types/output.js
 import {
   ENUM_ALLOWED_VALUES,
   LORE_ID_PATTERN,
-  ARRAY_TRAILER_KEYS,
   REFERENCE_TRAILER_KEYS,
 } from '../util/constants.js';
+import { findTrailerCountIssues } from './trailer-count-rule.js';
 import type { LoreTrailers, LoreId } from '../types/domain.js';
 
 export class Validator {
@@ -106,9 +106,11 @@ export class Validator {
       this.validateReferenceFormats(trailers, issues);
     }
 
-    // Rule 9: More than 5 of any trailer type
+    // Rule 9: More than MAX_TRAILER_VALUES of any trailer type (shared with CommitBuilder)
     if (trailers) {
-      this.validateTrailerCounts(trailers, issues);
+      // `trailers` is a `let`, so TypeScript drops the null check inside the callback; a const keeps it.
+      const parsedTrailers = trailers;
+      issues.push(...findTrailerCountIssues((key) => parsedTrailers[key].length));
     }
 
     // Rule 10: Reference existence -- warn if referenced atoms cannot be found
@@ -209,30 +211,6 @@ export class Validator {
             message: `Invalid reference format in ${key}: "${value}". Expected 8-character hex.`,
           });
         }
-      }
-    }
-  }
-
-  private validateTrailerCounts(
-    trailers: LoreTrailers,
-    issues: ValidationIssue[],
-  ): void {
-    const countChecks: { key: string; count: number }[] = [];
-
-    for (const key of ARRAY_TRAILER_KEYS) {
-      const values = trailers[key];
-      if (Array.isArray(values) || (values && 'length' in values)) {
-        countChecks.push({ key, count: values.length });
-      }
-    }
-
-    for (const { key, count } of countChecks) {
-      if (count > 5) {
-        issues.push({
-          severity: 'warning',
-          rule: 'trailer-count',
-          message: `More than 5 values for ${key} (got ${count})`,
-        });
       }
     }
   }

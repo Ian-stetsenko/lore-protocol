@@ -10,6 +10,7 @@ import {
   REVERSIBILITY_VALUES,
   LORE_ID_PATTERN,
 } from '../util/constants.js';
+import { findTrailerCountIssues } from './trailer-count-rule.js';
 
 export interface CommitInput {
   readonly intent: string;
@@ -168,6 +169,9 @@ export class CommitBuilder {
         message: `Message exceeds ${this.config.validation.maxMessageLines} lines (estimated ${lineCount})`,
       });
     }
+
+    // 7. Too many values for one trailer (shared with `lore validate`)
+    issues.push(...findTrailerCountIssues((key) => input.trailers?.[key]?.length ?? 0));
 
     return issues;
   }

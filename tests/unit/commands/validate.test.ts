@@ -224,6 +224,19 @@ describe('registerValidateCommand exit codes', () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it('rejects an empty --commit-msg-file instead of falling back to range mode', async () => {
+    const h = buildHarness([makeRawCommit('e'.repeat(40))], [makeResult([])]);
+
+    await expect(
+      h.program.parseAsync(['node', 'lore', 'validate', '--commit-msg-file', '']),
+    ).rejects.toThrow('Expected a file path, got an empty value');
+
+    expect(readFile).not.toHaveBeenCalled();
+    expect(h.log).not.toHaveBeenCalled();
+    expect(h.validate).not.toHaveBeenCalled();
+    expect(h.consoleLogSpy).not.toHaveBeenCalled();
+  });
+
   it('still exits 2 in range mode when there are only warnings', async () => {
     const h = buildHarness([makeRawCommit('c'.repeat(40))], [makeResult([WARNING])]);
 

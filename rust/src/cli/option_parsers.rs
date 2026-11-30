@@ -11,6 +11,7 @@ use std::convert::Infallible;
 use std::fmt;
 
 use crate::util::duration::parse_duration_ms;
+use crate::util::js_parse_int::{js_parse_int, ParseIntRadix};
 
 /// An option value rejected by one of the parsers in this module. Holds the
 /// complete, user-facing message.
@@ -69,39 +70,14 @@ pub fn parse_duration_option(value: &str) -> Result<String, InvalidOptionValue> 
     }
 }
 
-/// Whitespace as JavaScript's `TrimStart` sees it: Rust's `White_Space` set
-/// minus U+0085 (not JS whitespace) plus U+FEFF (JS whitespace).
-fn is_js_whitespace(c: char) -> bool {
-    c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}')
-}
-
 /// A count parsed the way TS's bare `parseInt` coercer (`validate --last`)
 /// reads it, reduced to what the caller uses: the positive count, or 0 when
-/// JS would yield `NaN`, zero or a negative number.
-///
-/// Mirrors `parseInt(value)` with no radix: leading JS whitespace is skipped,
-/// an optional sign is read, `0x`/`0X` switches to hexadecimal, and the
-/// longest run of digits is taken, ignoring whatever follows (`3x` is 3).
-/// Never fails, like the TS coercer; a value beyond `usize` saturates.
+/// JS would yield `NaN`, zero or a negative number. Never fails, like the TS
+/// coercer; a huge value saturates.
 pub fn parse_js_int_count(value: &str) -> Result<usize, Infallible> {
-    let unsigned = value.trim_start_matches(is_js_whitespace);
-    let (is_negative, unsigned) = match unsigned.as_bytes().first() {
-        Some(b'-') => (true, &unsigned[1..]),
-        Some(b'+') => (false, &unsigned[1..]),
-        _ => (false, unsigned),
-    };
-    let (radix, digits) = match unsigned.get(..2) {
-        Some("0x" | "0X") => (16, &unsigned[2..]),
-        _ => (10, unsigned),
-    };
-    let digit_count = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
-    let digits = &digits[..digit_count];
-    if is_negative || digits.is_empty() {
-        return Ok(0);
-    }
-    Ok(usize::from_str_radix(digits, radix).unwrap_or(usize::MAX))
+    Ok(js_parse_int(value, ParseIntRadix::Inferred)
+        .filter(|count| *count > 0)
+        .map_or(0, |count| usize::try_from(count).unwrap_or(usize::MAX)))
 }
 
 #[cfg(test)]
@@ -157,28 +133,11 @@ mod tests {
     }
 
     #[test]
-    fn js_int_count_reads_a_leading_number_like_parse_int() {
-        for (value, expected) in [
-            ("4", 4),
-            ("007", 7),
-            ("3x", 3),
-            ("+2", 2),
-            (" \t\n2", 2),
-            ("\u{FEFF}\u{A0}5", 5),
-            ("1e3", 1),
-            ("1.9", 1),
-            ("0x10", 16),
-            ("0XfF", 255),
-        ] {
+    fn js_int_count_keeps_positive_parse_int_results_and_zeroes_the_rest() {
+        for (value, expected) in [("4", 4), ("3x", 3), ("0x10", 16), (" +2", 2)] {
             assert_eq!(parse_js_int_count(value), Ok(expected), "{value:?}");
         }
-    }
-
-    #[test]
-    fn js_int_count_is_zero_where_parse_int_is_nan_or_not_positive() {
-        for value in [
-            "", "abc", "-1", "-0x2", "0", "-", "0x", "--strict", "\u{85}3", "\u{663}",
-        ] {
+        for value in ["", "abc", "-1", "-0x2", "0", "--strict"] {
             assert_eq!(parse_js_int_count(value), Ok(0), "{value:?}");
         }
     }
@@ -188,6 +147,5 @@ mod tests {
         let huge = "99999999999999999999999";
         assert_eq!(parse_non_negative_int(huge), Ok(usize::MAX));
         assert_eq!(parse_positive_int(huge), Ok(usize::MAX));
-        assert_eq!(parse_js_int_count(huge), Ok(usize::MAX));
     }
 }

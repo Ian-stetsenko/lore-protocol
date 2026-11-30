@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::io::{self, BufRead, BufReader, Write};
 
 use crate::interfaces::prompt::{Prompt, TextPromptOptions};
+use crate::util::js_parse_int::{js_parse_int, ParseIntRadix};
 use crate::util::{LoreError, Result};
 
 /// [`Prompt`] implementation over a line-oriented input and a text output.
@@ -79,28 +80,6 @@ impl TerminalPrompt {
         Ok(self.read_line()?.unwrap_or_default())
     }
 
-    /// JavaScript `parseInt(s, 10)`: optional sign followed by the longest
-    /// run of ASCII digits; anything else is `None` (NaN).
-    fn parse_int_prefix(s: &str) -> Option<i64> {
-        let (negative, rest) = match s.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, s.strip_prefix('+').unwrap_or(s)),
-        };
-        let digits: &str = {
-            let end = rest
-                .char_indices()
-                .find(|(_, c)| !c.is_ascii_digit())
-                .map(|(i, _)| i)
-                .unwrap_or(rest.len());
-            &rest[..end]
-        };
-        if digits.is_empty() {
-            return None;
-        }
-        let value: i64 = digits.parse().ok()?;
-        Some(if negative { -value } else { value })
-    }
-
     /// The choice at a 1-based `number`; `None` when it is out of range.
     fn choice_by_number<'c>(choices: &[&'c str], number: i64) -> Option<&'c str> {
         let index = usize::try_from(number.checked_sub(1)?).ok()?;
@@ -165,7 +144,7 @@ impl Prompt for TerminalPrompt {
             };
             let trimmed = answer.trim();
 
-            if let Some(choice) = Self::parse_int_prefix(trimmed)
+            if let Some(choice) = js_parse_int(trimmed, ParseIntRadix::Decimal)
                 .and_then(|number| Self::choice_by_number(choices, number))
             {
                 return Ok(choice.to_owned());

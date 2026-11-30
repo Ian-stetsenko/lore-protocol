@@ -241,13 +241,3 @@ fn close_is_idempotent() {
     p.close();
     assert_eq!(out.text(), "");
 }
-
-#[test]
-fn parse_int_prefix_matches_javascript_semantics() {
-    assert_eq!(TerminalPrompt::parse_int_prefix("12"), Some(12));
-    assert_eq!(TerminalPrompt::parse_int_prefix("12abc"), Some(12));
-    assert_eq!(TerminalPrompt::parse_int_prefix("+3"), Some(3));
-    assert_eq!(TerminalPrompt::parse_int_prefix("-3"), Some(-3));
-    assert_eq!(TerminalPrompt::parse_int_prefix("abc"), None);
-    assert_eq!(TerminalPrompt::parse_int_prefix(""), None);
-}

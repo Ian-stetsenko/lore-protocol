@@ -900,6 +900,15 @@ fn parity_for_commit() {
         case(&["commit"]).stdin(r#"{ intent: not json }"#),
         case(&["commit"]).stdin(r#"["intent"]"#),
         case(&["commit"]).stdin(r#"{"intent": "x", "trailers": null}"#),
+        // --no-verify-refs skips resolution only: malformed ids still fail.
+        case(&[
+            "commit",
+            "--intent",
+            "feat: x",
+            "--related",
+            "not-hex",
+            "--no-verify-refs",
+        ]),
     ]);
     cases.extend(
         both_formats(vec![
@@ -927,6 +936,16 @@ fn parity_for_commit() {
                 "--no-verify-refs",
             ]),
             case(&["commit", "--amend", "--intent", "fix: amended"]),
+            case(&[
+                "commit",
+                "--amend",
+                "--intent",
+                "fix: amended",
+                "--supersedes",
+                "deadbeef",
+                "--no-verify-refs",
+            ]),
+            case(&["commit", "--amend", "--no-edit", "--no-verify-refs"]),
             case(&["commit"]).stdin(
                 r#"{"intent": "feat: json", "trailers": {"Tested": ["t"], "Ticket": "T-9"}}"#,
             ),
@@ -1024,6 +1043,9 @@ fn parity_for_validate_hook_mode() {
             case(&["validate", "--commit-msg-file", "msg-warn.txt"]),
             case(&["validate", "--commit-msg-file", "msg-warn.txt", "--strict"]),
             case(&["validate", "--commit-msg-file", "msg-error.txt"]),
+            // Not compared: `--commit-msg-file ""`. TS falls back to range
+            // mode (exit 0/1/2), Rust reports a clap usage error (exit 1);
+            // listed under "Behavioural notes" in rust/README.md.
         ]),
     );
 }

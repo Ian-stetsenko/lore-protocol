@@ -74,9 +74,8 @@ impl TrailerParser {
         let mut trailers = LoreTrailers::default();
         let mut custom: IndexMap<String, Vec<String>> = IndexMap::new();
 
-        for TrailerEntry { key, value } in
-            self.parse_lines_to_entries(split_lines(raw_trailers).iter().map(String::as_str))
-        {
+        let normalized = normalize_line_endings(raw_trailers);
+        for TrailerEntry { key, value } in self.parse_lines_to_entries(normalized.split('\n')) {
             let value = js_trim(&value);
             match TrailerKey::parse(&key) {
                 Some(TrailerKey::LoreId) => trailers.lore_id = value.to_owned(),
@@ -120,7 +119,7 @@ impl TrailerParser {
     ///
     /// `parse` drops such values, so validation must inspect the raw block.
     pub fn find_invalid_enum_values(&self, raw_trailers: &str) -> Vec<InvalidEnumValue> {
-        self.parse_lines_to_entries(split_lines(raw_trailers).iter().map(String::as_str))
+        self.parse_lines_to_entries(normalize_line_endings(raw_trailers).split('\n'))
             .into_iter()
             .filter_map(|TrailerEntry { key, value }| {
                 let key = TrailerKey::parse(&key)?;
@@ -168,7 +167,7 @@ impl TrailerParser {
 
     /// Whether any line of `text` is a trailer with a known Lore key.
     pub fn contains_lore_trailers(&self, text: &str) -> bool {
-        split_lines(text).iter().any(|line| {
+        normalize_line_endings(text).split('\n').any(|line| {
             TRAILER_LINE_PATTERN
                 .captures(line)
                 .map(|c| TrailerKey::parse(&c[1]).is_some())
@@ -237,14 +236,6 @@ impl TrailerParser {
 
         entries
     }
-}
-
-/// Split message text into lines, accepting LF or CRLF line endings.
-fn split_lines(text: &str) -> Vec<String> {
-    normalize_line_endings(text)
-        .split('\n')
-        .map(str::to_owned)
-        .collect()
 }
 
 #[cfg(test)]

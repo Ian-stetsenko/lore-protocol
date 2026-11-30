@@ -142,6 +142,33 @@ Where the two implementations differ it is deliberate and listed here.
 - **JSON key order.** Every `--json` envelope emits its keys in the same order
   as the TypeScript formatter; `json_output_preserves_key_order` in
   `tests/cli_e2e.rs` pins it.
+- **`NO_COLOR`.** Honoured by the Rust CLI only: with `NO_COLOR` set, text
+  output is uncoloured even on a terminal. TS looks at `isTTY` and
+  `--no-color` only.
+- **`--since` on path queries.** After git's committer-date filter, both
+  CLIs re-check each atom's author date. Rust parses the value for that
+  re-check only as RFC 3339 or `YYYY-MM-DD`; other shapes git accepts
+  (`2024-06`, `2024`, `2024/06/01`) skip it, so a rebased or cherry-picked
+  commit authored before the bound still shows. TS re-checks whatever
+  `new Date()` parses. `lore log --since` without paths has no re-check in
+  either CLI.
+- **`validate --commit-msg-file ""`.** A usage error in Rust (exit 1); TS
+  treats the empty path as "not hook mode" and validates the range.
+- **Integer config fields.** A non-integer, negative or out-of-range value
+  (`3.5`, `-1`) falls back to the default; TS accepts any number.
+- **Invalid UTF-8 commit input.** `commit --file` or stdin that is not UTF-8
+  exits 1 with an I/O error; TS decodes it with replacement characters.
+- **Whitespace class.** Rust's `\s` does not match U+FEFF, JavaScript's
+  does, so `Confidence:` followed by U+FEFF and `high` is an invalid value in
+  Rust only.
+- **Unparsable git output.** A `git blame` line number that is not numeric
+  skips that line (TS kept `NaN`), and a non-numeric `rev-list --count` is a
+  git error, exit 2 (TS reported a `NaN` drift count).
+- **Git output size.** No cap; TS fails with a git error once a git command
+  writes more than 10 MB to stdout.
+- **Git failure text.** When git fails with empty stderr, Rust appends the
+  exit status (`git log failed: exit status: 128`); TS prints the bare
+  prefix (`git log failed: `).
 
 ## Status and migration plan
 

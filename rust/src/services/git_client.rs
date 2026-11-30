@@ -332,8 +332,9 @@ impl ProcessGitClient {
         for line in stdout.split('\n') {
             if let Some(caps) = BLAME_HASH_PATTERN.captures(line) {
                 current_hash = Some(caps[1].to_owned());
-                // Deviation from TS: an unparsable final-line field yields
-                // `None` (the block is skipped) rather than `NaN`.
+                // Deviation from TS (listed in rust/README.md): an
+                // unparsable final-line field yields `None` (the block is
+                // skipped) rather than `NaN`.
                 current_line_number = line
                     .split_whitespace()
                     .nth(2)
@@ -458,7 +459,8 @@ impl GitClient for ProcessGitClient {
         let pathspec = format!(":(top){path}");
         let stdout = self.exec(&["rev-list", "--count", &range, "--", &pathspec])?;
         let count = stdout.trim();
-        // Deviation from TS: a non-numeric count is a git error rather than NaN.
+        // Deviation from TS (listed in rust/README.md): a non-numeric count
+        // is a git error (exit 2) rather than a `NaN` drift count.
         count.parse::<usize>().map_err(|_| {
             LoreError::git(format!(
                 "git rev-list failed: unexpected count output {count:?}"

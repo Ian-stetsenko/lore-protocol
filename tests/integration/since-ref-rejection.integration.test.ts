@@ -55,6 +55,7 @@ describe('--since / --until ref rejection (real git integration)', () => {
     git(['tag', '2024.01.01']);
     // Refs that only look like dates: git would silently read them as some other day.
     git(['tag', '2024.1.0']);
+    git(['tag', '01/01/2024']);
     git(['tag', '2026.01.31-rc1']);
 
     const gitClient = new GitClient(root);
@@ -106,8 +107,8 @@ describe('--since / --until ref rejection (real git integration)', () => {
     },
   );
 
-  it.each(['2024.1.0', '2026.01.31-rc1'])(
-    'rejects the tag %j, which is not a calendar date',
+  it.each(['2024.1.0', '2026.01.31-rc1', '01/01/2024'])(
+    'rejects the tag %j, which is not a year-first calendar date',
     async (since) => {
       await expect(repo.findAll({ since })).rejects.toThrow(`--since takes a date, but "${since}" is a git ref.`);
     },

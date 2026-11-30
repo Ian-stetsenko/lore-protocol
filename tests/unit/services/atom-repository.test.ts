@@ -1122,6 +1122,27 @@ describe('AtomRepository --since / --until ref rejection', () => {
     },
   );
 
+  it.each(['2026/01/31', '2026.01.31', '2026-1-5', '31/01/2026', '01.31.2026', '1-31-2026', '2026/01/31 10:00'])(
+    'should treat the numeric date %j as a date even when a ref of that name exists',
+    async (value) => {
+      // resolveRef resolves by default here, as it would for a branch or tag named like the date.
+      await repo.findAll({ since: value, until: value });
+
+      expect(gitClient.resolveRef).not.toHaveBeenCalled();
+      const [args] = vi.mocked(gitClient.log).mock.calls[0];
+      expect(args).toContain(`--since=${value}`);
+      expect(args).toContain(`--until=${value}`);
+    },
+  );
+
+  it.each(['1.2.3', '2026.1', 'release/2026-01-31', 'v2026.01.31', '2026-01'])(
+    'should still look up %j, which is not a full numeric date',
+    async (value) => {
+      await expect(repo.findAll({ since: value })).rejects.toThrow(refHint('--since', value));
+      expect(gitClient.resolveRef).toHaveBeenCalledWith(`${value}^{commit}`);
+    },
+  );
+
   it.each(['2001', '1700000000'])(
     'should treat digit-only %j as a date even when it would match a commit hash prefix',
     async (value) => {

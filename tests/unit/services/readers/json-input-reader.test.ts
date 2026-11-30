@@ -140,6 +140,15 @@ describe('JsonInputReader', () => {
       );
     });
 
+    it('should reject a null top level', async () => {
+      const reader = new JsonInputReader('null');
+
+      await expect(reader.read()).rejects.toThrow(LoreError);
+      await expect(reader.read()).rejects.toThrow(
+        /Commit input JSON must be an object with allowed keys intent, body, trailers; got null\./,
+      );
+    });
+
     it('should reject an object with a __proto__ own key as unknown', async () => {
       const reader = new JsonInputReader('{"__proto__": {"intent": "evil"}}');
 

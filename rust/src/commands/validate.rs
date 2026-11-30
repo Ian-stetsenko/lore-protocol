@@ -29,6 +29,7 @@ use crate::types::output::{
 use crate::util::constants::{
     EXIT_CODE_SUCCESS, EXIT_CODE_VALIDATION_ERROR, EXIT_CODE_VALIDATION_WARNINGS,
 };
+use crate::util::js_whitespace::js_trim;
 use crate::util::{LoreError, Result};
 
 pub struct ValidateDeps<'a> {
@@ -45,8 +46,9 @@ pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Res
             // Hook mode: validate a commit message file before the commit exists
             let content = fs::read_to_string(path)?;
             let trailer_block = deps.trailer_parser.extract_trailer_block(&content);
-            // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not counted
-            let subject = content.split('\n').next().unwrap_or("").trim().to_owned();
+            // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not
+            // counted; JS `trim`, so a leading byte-order mark goes too.
+            let subject = js_trim(content.split('\n').next().unwrap_or("")).to_owned();
             vec![RawCommit {
                 hash: "(pending)".to_owned(),
                 date: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),

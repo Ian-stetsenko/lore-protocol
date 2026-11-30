@@ -419,6 +419,17 @@ fn hook_messages(repo: &Repo) {
         "msg-crlf.txt",
         "feat: written on windows\r\n\r\nBody.\r\n\r\nLore-id: abcdef12\r\nConfidence: high\r\n",
     );
+    // A byte-order mark before a 72-character subject (JS `trim` drops it),
+    // a trailing U+0085 (JS `trim` keeps it) and a BOM after a trailer key.
+    let intent = format!("feat: {}", "x".repeat(66));
+    repo.write(
+        "msg-bom.txt",
+        &format!("\u{FEFF}{intent}\r\n\r\nLore-id: abcdef12\r\nConfidence:\u{FEFF}high\r\n"),
+    );
+    repo.write(
+        "msg-nel.txt",
+        &format!("{intent}\u{85}\n\nLore-id: abcdef12\nConfidence:\u{85}high\n"),
+    );
 }
 
 // ---- running ---------------------------------------------------------------
@@ -1170,6 +1181,8 @@ fn parity_for_validate_hook_mode() {
             case(&["validate", "--commit-msg-file", "msg-warn.txt", "--strict"]),
             case(&["validate", "--commit-msg-file", "msg-error.txt"]),
             case(&["validate", "--commit-msg-file", "msg-crlf.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-bom.txt", "--strict"]),
+            case(&["validate", "--commit-msg-file", "msg-nel.txt"]),
             // An empty path (an unset hook variable) is an error rendered
             // through the formatter, not a fallback to range mode.
             case(&["validate", "--commit-msg-file", ""]),

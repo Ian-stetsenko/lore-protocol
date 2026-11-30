@@ -20,9 +20,15 @@ use crate::types::domain::{
     ConfidenceLevel, InvalidEnumValue, LoreTrailers, ReversibilityLevel, ScopeRiskLevel, TrailerKey,
 };
 use crate::util::constants::enum_values_for;
+use crate::util::js_whitespace::{js_trim, js_trim_end, JS_WHITESPACE_CLASS};
 
-static TRAILER_LINE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$").expect("valid regex"));
+/// `\s` after the colon is JavaScript's whitespace class, as in TS.
+static TRAILER_LINE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^([A-Za-z][A-Za-z0-9-]*):{JS_WHITESPACE_CLASS}*(.*)$"
+    ))
+    .expect("valid regex")
+});
 static CONTINUATION_LINE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[ \t]+(.*)$").expect("valid regex"));
 static PARAGRAPH_BREAK: LazyLock<Regex> =
@@ -71,7 +77,7 @@ impl TrailerParser {
         for TrailerEntry { key, value } in
             self.parse_lines_to_entries(split_lines(raw_trailers).iter().map(String::as_str))
         {
-            let value = value.trim();
+            let value = js_trim(&value);
             match TrailerKey::parse(&key) {
                 Some(TrailerKey::LoreId) => trailers.lore_id = value.to_owned(),
                 Some(k) if k.is_array() => {
@@ -119,7 +125,7 @@ impl TrailerParser {
             .filter_map(|TrailerEntry { key, value }| {
                 let key = TrailerKey::parse(&key)?;
                 let allowed = enum_values_for(key)?;
-                let value = value.trim();
+                let value = js_trim(&value);
                 (!allowed.contains(&value)).then(|| InvalidEnumValue {
                     key,
                     value: value.to_owned(),
@@ -176,7 +182,7 @@ impl TrailerParser {
     /// line or contains a line that is neither a trailer nor a continuation.
     pub fn extract_trailer_block(&self, full_message: &str) -> String {
         let normalized = normalize_line_endings(full_message);
-        let trimmed = normalized.trim_end();
+        let trimmed = js_trim_end(&normalized);
         if trimmed.is_empty() {
             return String::new();
         }
@@ -192,7 +198,7 @@ impl TrailerParser {
         let all_trailer_shaped = lines.iter().all(|l| {
             TRAILER_LINE_PATTERN.is_match(l)
                 || CONTINUATION_LINE_PATTERN.is_match(l)
-                || l.trim().is_empty()
+                || js_trim(l).is_empty()
         });
         if !all_trailer_shaped {
             return String::new();
@@ -210,7 +216,7 @@ impl TrailerParser {
         let mut entries: Vec<TrailerEntry> = Vec::new();
 
         for line in lines {
-            if line.trim().is_empty() {
+            if js_trim(line).is_empty() {
                 continue;
             }
 

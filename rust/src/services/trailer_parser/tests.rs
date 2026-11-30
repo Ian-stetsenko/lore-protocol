@@ -695,6 +695,32 @@ fn crlf_detects_lore_trailers_in_crlf_text() {
     assert!(parser().contains_lore_trailers(&crlf(CRLF_TEST_LF_MESSAGE)));
 }
 
+// ---- JS whitespace class (Rust-only coverage) -----------------------------
+
+#[test]
+fn a_byte_order_mark_after_the_key_is_whitespace_like_js() {
+    let result = parser().parse("Lore-id: abcd1234\nConfidence:\u{FEFF}high", &no_custom());
+    assert_eq!(result.confidence, Some(ConfidenceLevel::High));
+    assert_eq!(
+        parser().find_invalid_enum_values("Confidence:\u{FEFF}high\u{FEFF}"),
+        vec![]
+    );
+}
+
+#[test]
+fn a_next_line_character_after_the_key_is_part_of_the_value_like_js() {
+    assert_eq!(
+        parser()
+            .parse("Confidence:\u{85}high", &no_custom())
+            .confidence,
+        None
+    );
+    assert_eq!(
+        parser().find_invalid_enum_values("Confidence:\u{85}high"),
+        vec![invalid(TrailerKey::Confidence, "\u{85}high")]
+    );
+}
+
 // ---- find_invalid_enum_values ---------------------------------------------
 
 fn invalid(key: TrailerKey, value: &str) -> InvalidEnumValue {

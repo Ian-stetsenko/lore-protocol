@@ -287,4 +287,47 @@ Confidence: high\n";
             .collect();
         assert!(!rules.contains(&&Value::from("intent-length")), "{rules:?}");
     }
+
+    fn intent_length_messages(result: &Value) -> Vec<&str> {
+        result["results"][0]["issues"]
+            .as_array()
+            .expect("issues")
+            .iter()
+            .filter(|issue| issue["rule"] == "intent-length")
+            .map(|issue| issue["message"].as_str().expect("message"))
+            .collect()
+    }
+
+    fn max_length_intent() -> String {
+        let max_length = LoreConfig::default().validation.intent_max_length;
+        format!("feat: {}", "x".repeat(max_length - "feat: ".len()))
+    }
+
+    // Rust-only coverage: the subject is trimmed with JS `trim`, which removes
+    // a byte-order mark (Windows editors write one) and keeps U+0085.
+
+    #[test]
+    fn does_not_count_a_leading_byte_order_mark_in_the_intent_length() {
+        let message = format!(
+            "\u{FEFF}{}\r\n\r\nLore-id: abcd1234\r\n",
+            max_length_intent()
+        );
+
+        let (result, exit_code) = validate_file(&message);
+
+        assert_eq!(intent_length_messages(&result), Vec::<&str>::new());
+        assert_eq!(exit_code, EXIT_CODE_SUCCESS);
+    }
+
+    #[test]
+    fn keeps_and_counts_a_trailing_next_line_character_like_js_trim() {
+        let message = format!("{}\u{85}\n\nLore-id: abcd1234\n", max_length_intent());
+
+        let (result, _) = validate_file(&message);
+
+        assert_eq!(
+            intent_length_messages(&result),
+            vec!["Intent exceeds 72 characters (got 73)"]
+        );
+    }
 }

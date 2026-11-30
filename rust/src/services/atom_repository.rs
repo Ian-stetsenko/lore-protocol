@@ -17,6 +17,7 @@ use crate::interfaces::git_client::{GitClient, LogOptions, RawCommit};
 use crate::types::domain::{LoreAtom, LoreId, LoreTrailers, TrailerKey};
 use crate::types::query::PathQueryOptions;
 use crate::util::constants::is_valid_lore_id;
+use crate::util::js_whitespace::is_js_whitespace;
 use crate::util::numeric_date::is_numeric_calendar_date;
 use crate::util::{LoreError, Result};
 
@@ -583,7 +584,7 @@ fn hamming_distance(a: &str, b: &str) -> usize {
 fn is_unambiguous_date(value: &str) -> bool {
     is_numeric_calendar_date(value)
         || DIGITS_ONLY.is_match(value)
-        || value.chars().any(char::is_whitespace)
+        || value.chars().any(is_js_whitespace)
         || value.starts_with('-')
 }
 

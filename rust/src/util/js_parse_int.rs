@@ -4,6 +4,8 @@
 //! first occurrence parses with no radix; a repeat parses in the previous
 //! value's radix, which this port does not mirror (README delta).
 
+use super::js_whitespace::is_js_whitespace;
+
 /// The radix argument the TypeScript call site passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseIntRadix {
@@ -11,12 +13,6 @@ pub enum ParseIntRadix {
     Decimal,
     /// `parseInt(value)`: decimal, or hexadecimal after a `0x`/`0X` prefix.
     Inferred,
-}
-
-/// Whitespace as JavaScript's `TrimStart` sees it: Rust's `White_Space` set
-/// minus U+0085 (not JS whitespace) plus U+FEFF (JS whitespace).
-fn is_js_whitespace(c: char) -> bool {
-    c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{85}')
 }
 
 /// `parseInt(value[, 10])`: leading JS whitespace is skipped, an optional sign

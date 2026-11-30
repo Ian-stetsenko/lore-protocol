@@ -164,12 +164,13 @@ Where the two implementations differ it is deliberate and listed here.
   (`3.5`, `-1`) falls back to the default; TS accepts any number.
 - **Invalid UTF-8 commit input.** `commit --file` or stdin that is not UTF-8
   exits 1 with an I/O error; TS decodes it with replacement characters.
-- **Whitespace class.** Rust's whitespace (`\s`, `char::is_whitespace`)
-  matches U+0085 but not U+FEFF; JavaScript's `\s` is the reverse. After a
-  trailer key, U+FEFF before the value is skipped only in TS (`Confidence:`,
-  U+FEFF, `high` is an invalid value in Rust) and U+0085 only in Rust. A
-  `--since` / `--until` value containing U+FEFF counts as a date in TS, which
-  skips the git-ref check; Rust runs it, and the reverse holds for U+0085.
+- **Whitespace class.** JavaScript's whitespace (`\s`, `trim`) includes
+  U+FEFF but not U+0085; Rust's `White_Space` is the reverse. The
+  hook-mode subject, the trailer parser (after a trailer key, value trims,
+  blank lines) and the `--since` / `--until` date check use the JS class,
+  so they match TS. Elsewhere (git output, interactive prompts, the
+  empty-intent check) Rust's class applies, so those two code points are
+  treated differently there.
 - **Unparsable git output.** A `git blame` line number that is not numeric
   skips that line (TS kept `NaN`), and a non-numeric `rev-list --count` is a
   git error, exit 2 (TS reported a `NaN` drift count).

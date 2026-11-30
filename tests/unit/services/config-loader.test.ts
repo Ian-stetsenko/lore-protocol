@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ConfigLoader } from '../../../src/services/config-loader.js';
 import { DEFAULT_CONFIG } from '../../../src/types/config.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';

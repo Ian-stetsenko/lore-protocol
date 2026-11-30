@@ -9,6 +9,7 @@
 
 use std::convert::Infallible;
 use std::fmt;
+use std::path::PathBuf;
 
 use crate::util::duration::parse_duration_ms;
 use crate::util::js_parse_int::{js_parse_int, ParseIntRadix};
@@ -68,6 +69,18 @@ pub fn parse_duration_option(value: &str) -> Result<String, InvalidOptionValue> 
             "Expected a duration like 30d, 2w, 6m or 1y, got \"{value}\""
         ))),
     }
+}
+
+/// Require a non-empty file path; returns the value unchanged. An empty value
+/// (typically an unset shell variable such as `"$1"`) is an error rather than
+/// "option not given", which would silently change what the command does.
+pub fn parse_file_path(value: &str) -> Result<PathBuf, InvalidOptionValue> {
+    if value.is_empty() {
+        return Err(InvalidOptionValue(
+            "Expected a file path, got an empty value".to_owned(),
+        ));
+    }
+    Ok(PathBuf::from(value))
 }
 
 /// A count parsed the way TS's bare `parseInt` coercer (`validate --last`)
@@ -131,6 +144,26 @@ mod tests {
                 format!("Expected a non-negative integer, got \"{bad}\""),
             );
         }
+    }
+
+    #[test]
+    fn file_path_returns_the_value_unchanged() {
+        for good in [
+            ".git/COMMIT_EDITMSG",
+            "MSG",
+            " ",
+            "C:\\repo\\.git\\COMMIT_EDITMSG",
+        ] {
+            assert_eq!(parse_file_path(good), Ok(PathBuf::from(good)), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn file_path_rejects_an_empty_value() {
+        assert_eq!(
+            parse_file_path("").unwrap_err().to_string(),
+            "Expected a file path, got an empty value"
+        );
     }
 
     #[test]

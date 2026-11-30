@@ -103,9 +103,10 @@ Where the two implementations differ it is deliberate and listed here.
 - **Usage errors.** Unknown flags and missing arguments exit with code 1, as
   Commander did, and `--help` and `--version` exit 0. The usage and help text
   itself is clap's, not Commander's, so only the exit codes are identical.
-  An invalid `--limit` / `--max-commits` value is not a usage error in
-  either CLI: it renders through the output formatter (a JSON envelope when
-  the arguments contain `--json` or `--format=json`), as in TS.
+  An invalid `--limit` / `--max-commits` value or an empty
+  `validate --commit-msg-file` is not a usage error in either CLI: it
+  renders through the output formatter (a JSON envelope when the arguments
+  contain `--json` or `--format=json`), as in TS.
 - **Global options as option values.** Every count option matches TS:
   `--limit`, `--max-commits`, `trace --max-depth` and the `stale` overrides
   use the same strict parsers, and `validate --last` reads its value like
@@ -159,8 +160,6 @@ Where the two implementations differ it is deliberate and listed here.
   commit authored before the bound still shows. TS re-checks whatever
   `new Date()` parses. `lore log --since` without paths has no re-check in
   either CLI.
-- **`validate --commit-msg-file ""`.** A usage error in Rust (exit 1); TS
-  treats the empty path as "not hook mode" and validates the range.
 - **Integer config fields.** A non-integer, negative or out-of-range value
   (`3.5`, `-1`) falls back to the default; TS accepts any number.
 - **Invalid UTF-8 commit input.** `commit --file` or stdin that is not UTF-8

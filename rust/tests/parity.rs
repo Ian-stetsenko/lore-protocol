@@ -1139,9 +1139,9 @@ fn parity_for_validate_hook_mode() {
             case(&["validate", "--commit-msg-file", "msg-warn.txt", "--strict"]),
             case(&["validate", "--commit-msg-file", "msg-error.txt"]),
             case(&["validate", "--commit-msg-file", "msg-crlf.txt"]),
-            // Not compared: `--commit-msg-file ""`. TS falls back to range
-            // mode (exit 0/1/2), Rust reports a clap usage error (exit 1);
-            // listed under "Behavioural notes" in rust/README.md.
+            // An empty path (an unset hook variable) is an error rendered
+            // through the formatter, not a fallback to range mode.
+            case(&["validate", "--commit-msg-file", ""]),
         ]),
     );
 }

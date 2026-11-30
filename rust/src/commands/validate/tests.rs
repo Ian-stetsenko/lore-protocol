@@ -147,6 +147,26 @@ fn reads_last_like_parse_int_and_falls_back_to_the_last_commit_on_nan() {
     }
 }
 
+#[test]
+fn rejects_an_empty_commit_msg_file_instead_of_falling_back_to_range_mode() {
+    use std::error::Error as _;
+
+    let err = parse(&["--commit-msg-file", ""]).expect_err("an empty path is rejected");
+
+    // A value error, which the entry point renders through the formatter
+    // (exit 1) instead of as clap usage text. Parsing fails before `run`, so
+    // neither the file nor git is ever read.
+    assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+    let invalid = err
+        .source()
+        .and_then(|source| source.downcast_ref::<crate::cli::InvalidOptionValue>())
+        .expect("an InvalidOptionValue");
+    assert_eq!(
+        invalid.to_string(),
+        "Expected a file path, got an empty value"
+    );
+}
+
 // ---- empty range values follow JS truthiness (Rust-only coverage) ---------
 
 #[test]

@@ -13,8 +13,8 @@ use crate::types::commit_input::CommitCommandOptions;
 mod option_parsers;
 
 pub use option_parsers::{
-    parse_duration_option, parse_js_int_count, parse_non_negative_int, parse_positive_int,
-    InvalidOptionValue,
+    parse_duration_option, parse_file_path, parse_js_int_count, parse_non_negative_int,
+    parse_positive_int, InvalidOptionValue,
 };
 
 #[derive(Parser, Debug, Clone)]
@@ -391,7 +391,7 @@ pub struct ValidateArgs {
     pub strict: bool,
 
     /// Validate a commit message file (used by git hooks)
-    #[arg(long = "commit-msg-file", value_name = "path")]
+    #[arg(long = "commit-msg-file", value_name = "path", value_parser = parse_file_path)]
     pub commit_msg_file: Option<PathBuf>,
 }
 

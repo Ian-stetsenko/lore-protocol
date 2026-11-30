@@ -589,6 +589,48 @@ describe('TrailerParser', () => {
       expect(result).toContain('  that continues here');
     });
   });
+  describe('CRLF line endings', () => {
+    const LF_MESSAGE = [
+      'feat(db): add connection pooling',
+      '',
+      'Added PgBouncer-based connection pooling.',
+      '',
+      'Lore-id: a1b2c3d4',
+      'Constraint: PostgreSQL >= 14',
+      '  continued on the next line',
+      'Confidence: high',
+    ].join('\n');
+    const CRLF_MESSAGE = LF_MESSAGE.replace(/\n/g, '\r\n');
+
+    it('should extract the same trailer block from a CRLF message as from LF', () => {
+      expect(parser.extractTrailerBlock(`${CRLF_MESSAGE}\r\n`)).toBe(parser.extractTrailerBlock(LF_MESSAGE));
+    });
+
+    it('should parse a CRLF trailer block like its LF equivalent', () => {
+      const lfBlock = parser.extractTrailerBlock(LF_MESSAGE);
+      const result = parser.parse(lfBlock.replace(/\n/g, '\r\n'), []);
+      expect(result).toEqual(parser.parse(lfBlock, []));
+      expect(result['Lore-id']).toBe('a1b2c3d4');
+      expect(result.Constraint).toEqual(['PostgreSQL >= 14 continued on the next line']);
+      expect(result.Confidence).toBe('high');
+    });
+
+    it('should accept a lone trailing carriage return', () => {
+      expect(parser.parse('Lore-id: a1b2c3d4\r', [])['Lore-id']).toBe('a1b2c3d4');
+      expect(parser.extractTrailerBlock('feat: x\n\nLore-id: a1b2c3d4\r')).toBe('Lore-id: a1b2c3d4');
+    });
+
+    it('should report invalid enum values in a CRLF block', () => {
+      expect(parser.findInvalidEnumValues('Lore-id: a1b2c3d4\r\nConfidence: very\r\n')).toEqual([
+        { key: 'Confidence', value: 'very' },
+      ]);
+      expect(parser.findInvalidEnumValues('Confidence: high\r\n')).toEqual([]);
+    });
+
+    it('should detect Lore trailers in CRLF text', () => {
+      expect(parser.containsLoreTrailers(CRLF_MESSAGE)).toBe(true);
+    });
+  });
 });
 
 /**

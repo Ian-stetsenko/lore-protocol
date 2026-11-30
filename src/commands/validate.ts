@@ -64,7 +64,8 @@ export function registerValidateCommand(
           hash: '(pending)',
           date: new Date().toISOString(),
           author: '',
-          subject: lines[0] ?? '',
+          // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not counted
+          subject: (lines[0] ?? '').trim(),
           body: content,
           trailers: trailerBlock,
           filesChanged: [],

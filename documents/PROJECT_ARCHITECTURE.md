@@ -172,7 +172,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
@@ -231,7 +231,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/commit-builder.ts`
 - **Contains**: `CommitInput` interface, `CommitBuilder` class.
 - **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building.
-- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `commit.ts`, `main.ts`.
 - **Key methods**: `build()`, `validate()`.
 
@@ -251,7 +251,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/validator.ts`
 - **Contains**: `Validator` class.
 - **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 10 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, and reference existence.
-- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.
 

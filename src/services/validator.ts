@@ -108,6 +108,7 @@ export class Validator {
 
     // Rule 9: More than MAX_TRAILER_VALUES of any trailer type (shared with CommitBuilder)
     if (trailers) {
+      // `trailers` is a `let`, so TypeScript drops the null check inside the callback; a const keeps it.
       const parsedTrailers = trailers;
       issues.push(...findTrailerCountIssues((key) => parsedTrailers[key].length));
     }

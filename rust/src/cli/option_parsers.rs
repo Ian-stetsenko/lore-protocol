@@ -71,9 +71,10 @@ pub fn parse_duration_option(value: &str) -> Result<String, InvalidOptionValue> 
 }
 
 /// A count parsed the way TS's bare `parseInt` coercer (`validate --last`)
-/// reads it, reduced to what the caller uses: the positive count, or 0 when
-/// JS would yield `NaN`, zero or a negative number. Never fails, like the TS
-/// coercer; a huge value saturates.
+/// reads its first occurrence, reduced to what the caller uses: the positive
+/// count, or 0 when JS would yield `NaN`, zero or a negative number. Never
+/// fails, like the TS coercer; a huge value saturates. A repeated `--last`
+/// is not mirrored: TS parses it in the previous value's radix.
 pub fn parse_js_int_count(value: &str) -> Result<usize, Infallible> {
     Ok(js_parse_int(value, ParseIntRadix::Inferred)
         .filter(|count| *count > 0)

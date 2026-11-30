@@ -938,6 +938,11 @@ fn parity_for_errors_and_usage() {
         case(&["validate", "--last", "abc"]),
         case(&["validate", "--last", "-1"]),
         case(&["validate", "--last", "3x"]),
+        // A repeated option: the last value wins in both CLIs. (A repeated
+        // `--last` only agrees when the previous value is a radix that
+        // reads the new one unchanged; see README.md.)
+        case(&["log", "--limit", "1", "--limit", "2"]),
+        case(&["validate", "--from", "nope", "--from", "HEAD~2"]),
     ]);
     // The two-argument `--format json` form: TS's top-level handler only
     // recognises `--json` and `--format=json`.

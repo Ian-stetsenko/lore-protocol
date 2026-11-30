@@ -1,5 +1,8 @@
 //! A mirror of JavaScript's global `parseInt`, which the TypeScript CLI uses
-//! for `validate --last` (no radix) and for numbered prompt choices (radix 10).
+//! for numbered prompt choices (radix 10) and for `validate --last`. Commander
+//! calls the `--last` coercer as `parseInt(value, previous)`, so only the
+//! first occurrence parses with no radix; a repeat parses in the previous
+//! value's radix, which this port does not mirror (README delta).
 
 /// The radix argument the TypeScript call site passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

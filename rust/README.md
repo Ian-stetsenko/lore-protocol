@@ -115,6 +115,11 @@ Where the two implementations differ it is deliberate and listed here.
   usage text in TS. In Rust `--limit --json` is an invalid-value error
   (exit 1 in both), and `--last --json` takes `--json` as a count of none
   and validates the last commit in text form.
+- **Repeated options.** As in Commander, the last value of a repeated
+  option wins (`--limit 1 --limit 2` is 2). The exception is a repeated
+  `validate --last`: Commander passes the previous value to `parseInt` as
+  the radix, so `--last 3 --last 12` reads `12` in base 3 (5 commits) in
+  TS and 12 commits in Rust.
 - **Config arrays.** Array options in `.lore/config.toml` (for example
   `trailers.required`) keep only their string elements. The TypeScript loader
   kept the array as-is, untyped, so a non-string element reached the code that

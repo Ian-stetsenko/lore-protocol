@@ -23,7 +23,9 @@ pub use option_parsers::{
     version,
     about = "CLI tool for the Lore protocol -- structured decision context in git commits",
     disable_help_subcommand = true,
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    // Commander lets a repeated option's last value win; clap would reject it.
+    args_override_self = true
 )]
 pub struct Cli {
     /// Shorthand for --format json
@@ -373,6 +375,8 @@ pub struct ValidateArgs {
 
     // Read leniently, as TS's bare `parseInt` does: `3x` is 3, and a value
     // with no leading number (`abc`, `-1`) is 0, which means the default.
+    // Repeated, the last value wins; TS passes the previous value as the
+    // radix instead (README delta).
     /// Validate the last N commits
     #[arg(
         long,
@@ -532,6 +536,22 @@ mod tests {
         }
         let bare = parse(&["log", "src/"]);
         assert!(matches!(bare.command, Command::Log(a) if a.paths == vec!["src/"]));
+    }
+
+    #[test]
+    fn a_repeated_single_value_option_keeps_its_last_value_like_commander() {
+        let cli = parse(&["log", "--limit", "1", "--limit", "2", "--json", "--json"]);
+        assert!(cli.json);
+        assert!(matches!(cli.command, Command::Log(a) if a.limit == Some(2)));
+
+        let cli = parse(&[
+            "validate", "--from", "a", "--from", "b", "--last", "3", "--last", "12", "--strict",
+            "--strict",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Command::Validate(a) if a.from.as_deref() == Some("b") && a.last == Some(12) && a.strict
+        ));
     }
 
     #[test]

@@ -1122,7 +1122,10 @@ describe('AtomRepository --since / --until ref rejection', () => {
     },
   );
 
-  it.each(['2026/01/31', '2026.01.31', '2026-1-5', '31/01/2026', '01.31.2026', '1-31-2026', '2026/01/31 10:00'])(
+  it.each([
+    '2026/01/31', '2026.01.31', '2026-1-5', '31/01/2026', '01.31.2026', '1-31-2026', '2026/01/31 10:00',
+    '2026-01-31T10:00', '2026-01-31T10:00:00Z', '2026.01.31T10:00:00.123+05:00',
+  ])(
     'should treat the numeric date %j as a date even when a ref of that name exists',
     async (value) => {
       // resolveRef resolves by default here, as it would for a branch or tag named like the date.
@@ -1135,7 +1138,11 @@ describe('AtomRepository --since / --until ref rejection', () => {
     },
   );
 
-  it.each(['1.2.3', '2026.1', 'release/2026-01-31', 'v2026.01.31', '2026-01'])(
+  it.each([
+    '1.2.3', '2026.1', 'release/2026-01-31', 'v2026.01.31', '2026-01',
+    '2024.1.0', '2024.13.01', '2024/00/10', '13.13.2026', '00/01/2026',
+    '2026.01.31-rc1', '2026/01/31-hotfix', '2026-01-31-hotfix', '2026-01-31T10', '2026.01/31',
+  ])(
     'should still look up %j, which is not a full numeric date',
     async (value) => {
       await expect(repo.findAll({ since: value })).rejects.toThrow(refHint('--since', value));

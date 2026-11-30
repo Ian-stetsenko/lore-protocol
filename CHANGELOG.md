@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-11-30
+
+Bug fixes for commit-message hooks, `lore commit` warnings and `--since` / `--until` dates. Behaviour changes worth checking before you upgrade are under **Migration notes**.
+
+### Fixed
+
+- **CRLF commit messages validate**: `lore validate --commit-msg-file` accepts a message file with CRLF line endings. It used to miss the trailer block and fail with `[lore-id-present] Lore-id trailer is missing` (exit 1), so a hook with `[hooks] enforce = true` blocked the commit. The trailer parser now accepts CRLF (and repeated CRs before a line feed) everywhere it reads message text, which also covers `lore commit --amend` keeping the Lore-id of a CRLF HEAD commit. ([#97](https://github.com/Ian-stetsenko/lore-protocol/pull/97)) — thanks @TommyC81
+- **Empty `--commit-msg-file` is an error**: `lore validate --commit-msg-file ""` exits 1 with `Expected a file path, got an empty value` (text or `--json`). It used to fall back silently to validating HEAD, so a hook with an unset variable checked the wrong commit. ([#98](https://github.com/Ian-stetsenko/lore-protocol/pull/98))
+- **`lore commit` warns on more than 5 values for one trailer**: the `trailer-count` warning that `lore validate` gives (for example `More than 5 values for Related (got 6)`) is now printed by `lore commit` too, on stderr in text mode and in the JSON `warnings` array. It does not block the commit. ([#99](https://github.com/Ian-stetsenko/lore-protocol/pull/99))
+- **Year-first dates named like refs**: `--since` / `--until` accept year-first dates such as `2024/01/01` or `2024.01.01` even when a branch or tag has that name, as git does. They used to exit 1 with "is a git ref". ISO dates such as `2024-01-01` were already accepted. A value counts as a date only if it is a whole year-first date that git reads as exactly that day: a real day in a year from 1970 to 2099, optionally followed by a valid `T` time. Refs that only look like dates, such as `2024.1.0`, `2026.01.31-rc1`, `2026-02-31` or `2024-01-01-hotfix`, are still rejected, as are `v1.2` and `1.2.3`. ([#100](https://github.com/Ian-stetsenko/lore-protocol/pull/100))
+
+### Changed
+
+- **Package `files`**: removed the `schemas/` entry from `package.json`; the directory never existed and the published package is unchanged. ([#101](https://github.com/Ian-stetsenko/lore-protocol/pull/101))
+- **Tests**: `lore commit` JSON input has a test for a top-level `null` payload, which is rejected like any other non-object. ([#102](https://github.com/Ian-stetsenko/lore-protocol/pull/102))
+
+### Migration notes
+
+- **`validate --commit-msg-file ""` exits 1.** Pass the message file path, or drop the flag to validate HEAD.
+- **`--since` / `--until` with a ref whose name starts like an ISO date but is not exactly a real date** (for example a branch `2024-01-01-hotfix` or a tag `2026-02-31`) now exits 1. 0.8.1 passed it to git as a date. Pass the date itself.
+- **`lore commit` prints `trailer-count` warnings on stderr** in text mode. Scripts that require an empty stderr should check the exit code instead.
+
 ## [0.8.1] - 2026-11-27
 
 Six bugs found while auditing the docs for 0.8.0, plus small fixes. Behaviour changes worth checking before you upgrade are under **Migration notes**.

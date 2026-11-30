@@ -168,6 +168,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `output.ts` (`ValidationIssue`).
 - **Dependents**: `GitClient`, `commit.ts`, `squash.ts`, `trace.ts`, `why.ts`, `main.ts`.
 
+#### `src/util/numeric-date.ts`
+- **Contains**: `isNumericCalendarDate(value, now?)` pure function.
+- **Single Responsibility**: Says whether git's date parser reads a numeric date (`2026-01-31`, `31/12/2026`, `05.06.2025`, optional `T` time) as exactly the day it spells. Mirrors git's per-separator order for year-last dates (`/` and `-` month first, `.` day first; a month-first reading more than 10 days ahead is refused by git, so lore treats any future one as uncertain), requires a real day in a 1970-2099 year, and bounds the time. The test file holds the measured `git rev-parse --since` table.
+- **Dependencies**: None.
+- **Dependents**: `AtomRepository` (date bounds).
+
 #### `src/util/constants.ts`
 - **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
@@ -211,7 +217,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `IGitClient`, `TrailerParser`, `domain.ts`, `query.ts`, `constants.ts`, `errors.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `trace`, `squash`, `doctor`), `Validator`, `main.ts`.
 - **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`.
-- **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup, even when a branch or tag has that name: a whole-value numeric calendar date with `-`, `/` or `.` separators, year first or last (`2026-01-31`, `2026/01/31`, `2026.01.31`, `31/01/2026`), month 1-12 and day 1-31, optionally followed by a `T` time and nothing else (so CalVer `2024.1.0` and `2026.01.31-rc1` still get the lookup), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
+- **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup, even when a branch or tag has that name: a numeric date that git reads as exactly that day (`isNumericCalendarDate` in `util/numeric-date.ts`: year first, or year last in git's order for each separator; a real day in a 1970-2099 year; optional valid `T` time; so CalVer `2024.1.0`, `2026.01.31-rc1` and `2026-02-31` still get the lookup), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
 - **Directive**: Every new query method that accepts `since` / `until` must call `assertDateBounds()` before building git log arguments.
 
 #### `src/services/supersession-resolver.ts`

@@ -349,20 +349,26 @@ fn json_output_preserves_key_order() {
 
 /// Run the binary under a pseudo-terminal via `script(1)`, so stdout is a
 /// TTY and colour is on unless something turns it off. `None` when `script`
-/// is unavailable.
+/// is missing or fails before printing anything (BusyBox and old util-linux
+/// builds lack the flags used here).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn lore_on_a_tty(repo: &Repo, args: &[&str], no_color: Option<&str>) -> Option<String> {
     let binary = env!("CARGO_BIN_EXE_lore");
     let mut script = Proc::new("script");
     if cfg!(target_os = "macos") {
+        // BSD script takes the command as separate arguments: no shell.
         script.args(["-q", "/dev/null", binary]).args(args);
     } else {
+        // util-linux script runs `-c` through $SHELL; pin it to sh and quote
+        // every word so paths with spaces or quotes survive.
         let command_line = std::iter::once(binary)
             .chain(args.iter().copied())
-            .map(|word| format!("'{word}'"))
+            .map(shell_quote)
             .collect::<Vec<_>>()
             .join(" ");
-        script.args(["-q", "-e", "-c", &command_line, "/dev/null"]);
+        script
+            .args(["-q", "-e", "-c", &command_line, "/dev/null"])
+            .env("SHELL", "/bin/sh");
     }
     script
         .current_dir(repo.path())
@@ -372,8 +378,17 @@ fn lore_on_a_tty(repo: &Repo, args: &[&str], no_color: Option<&str>) -> Option<S
         script.env("NO_COLOR", value);
     }
     let output = script.output().ok()?;
+    if !output.status.success() && output.stdout.is_empty() {
+        return None;
+    }
     assert!(output.status.success(), "{output:?}");
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// One POSIX shell word: single-quoted, with each `'` written as `'\''`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

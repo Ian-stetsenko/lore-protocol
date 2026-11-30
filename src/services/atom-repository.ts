@@ -468,7 +468,7 @@ export class AtomRepository {
   /**
    * Values treated as dates without a ref lookup, even when a ref of the same
    * name exists (git log reads them as dates either way):
-   * - a numeric date git reads as exactly that day (see isNumericCalendarDate);
+   * - a year-first date git reads as exactly that day (see isNumericCalendarDate);
    * - digit-only (a year, a Unix timestamp or 20260131 -- rev-parse would
    *   match these as an abbreviated commit hash);
    * - containing whitespace ("2 weeks ago");

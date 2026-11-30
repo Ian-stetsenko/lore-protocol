@@ -45,8 +45,8 @@ executable end to end. Their hermetic git fixtures live in `tests/common`.
 
 `tests/parity.rs` runs this binary and the TypeScript CLI on identical
 repositories (fixed identities and dates, so both get the same commit hashes)
-and compares exit codes, stdout and stderr byte for byte, then the state each
-CLI left behind: every commit message, `git status --porcelain`,
+and compares exit codes, stdout and stderr after normalising what
+legitimately differs (listed below), then the state each CLI left behind: every commit message, `git status --porcelain`,
 `.lore/config.toml` and the commit-msg hook. It covers all 16
 commands in text and `--json` modes. It is skipped unless `LORE_TS_CLI`
 points at a built TypeScript CLI:
@@ -57,13 +57,15 @@ cd rust
 LORE_TS_CLI="$PWD/../dist/main.js" cargo test --test parity
 ```
 
-The `parity` job in `.github/workflows/rust.yml` runs it on every change to
-either implementation. It is advisory (`continue-on-error`) until the Rust
+The `parity` job in `.github/workflows/rust.yml` runs it on `ubuntu-latest`
+and `windows-latest` for every change to either implementation. It is advisory (`continue-on-error`) until the Rust
 binary replaces the TypeScript CLI; see the Rust Parity section of
 `CONTRIBUTING.md`. Normalised before comparing: Lore-ids and commit hashes
 that a case generated (anything already in the fixture history, such as the
-Lore-id an amend must keep, is compared exactly), the repository path, the
-JSON parse-error suffix, and clap's usage and help text (exit code only).
+Lore-id an amend must keep, is compared exactly), every spelling of the
+temporary repository root (as given, resolved, as git reports it, and on
+Windows with backslashes and JSON-escaped), the JSON parse-error suffix, and
+clap's usage and help text (exit code only).
 
 ## Layout
 

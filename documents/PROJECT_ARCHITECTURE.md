@@ -169,7 +169,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `GitClient`, `commit.ts`, `squash.ts`, `trace.ts`, `why.ts`, `main.ts`.
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold shared by `CommitBuilder` and `Validator`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
 - **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
@@ -234,6 +234,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `commit.ts`, `main.ts`.
 - **Key methods**: `build()`, `validate()`.
+
+#### `src/services/trailer-count-rule.ts`
+- **Contains**: `findTrailerCountIssues(countOf)` pure function.
+- **Single Responsibility**: The `trailer-count` rule: one `warning` per array trailer with more than `MAX_TRAILER_VALUES` values, message `More than 5 values for <key> (got N)`. Shared so `lore commit` and `lore validate` cannot drift.
+- **Dependencies**: `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependents**: `CommitBuilder`, `Validator`.
 
 #### `src/services/squash-merger.ts`
 - **Contains**: `SquashMerger` class.

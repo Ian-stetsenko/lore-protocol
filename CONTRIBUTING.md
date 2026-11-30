@@ -145,6 +145,14 @@ npx vitest run tests/services/trailer-parser.test.ts
 - **Clear description.** Explain *what* changed and *why*. If it closes an issue, reference it.
 - **Small diffs preferred.** If your change is large, consider splitting it into a stack of PRs.
 
+## Rust Parity
+
+A native Rust port of the CLI lives in `rust/` and is meant to behave identically. The `parity` job in `.github/workflows/rust.yml` builds this TypeScript CLI and runs both implementations on the same fixture repositories (`rust/tests/parity.rs`), on `ubuntu-latest` and `windows-latest`. It compares stdout, stderr, exit codes and the resulting repository state after normalising what legitimately differs: temporary repository roots, freshly generated commit hashes and Lore-ids, and the JSON parser's own error text. Help and usage text is compared by exit code only. Known, deliberate differences are listed in `rust/README.md`.
+
+- **Parity is advisory for now.** The Rust binary is not released yet, so a parity failure does not block a TypeScript PR.
+- **Changing TypeScript behaviour?** Either open a Rust port PR alongside it, or file a follow-up issue labelled `rust-parity` describing the change.
+- **Parity becomes blocking** once the Rust binary replaces the TypeScript CLI.
+
 ## Code Style
 
 - **Prettier** handles formatting. Run `npm run format` before committing.

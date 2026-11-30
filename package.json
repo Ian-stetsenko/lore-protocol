@@ -13,7 +13,6 @@
   "files": [
     "bin/",
     "dist/",
-    "schemas/",
     "skills/"
   ],
   "engines": {

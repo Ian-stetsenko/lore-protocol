@@ -49,6 +49,14 @@ describe('--since / --until ref rejection (real git integration)', () => {
     git(['add', 'seed.md']);
     git(['commit', '-q', '-m', 'feat: seed\n\nLore-id: feed1234\nConfidence: high\n']);
     git(['tag', 'v1.2']);
+    // Refs named like dates: git log reads these values as dates regardless.
+    git(['branch', '2024-01-01']);
+    git(['branch', '2024/01/01']);
+    git(['tag', '2024.01.01']);
+    // Refs that only look like dates: git would silently read them as some other day.
+    git(['tag', '2024.1.0']);
+    git(['tag', '01/01/2024']);
+    git(['tag', '2026.01.31-rc1']);
 
     const gitClient = new GitClient(root);
     repo = new AtomRepository(gitClient, new TrailerParser());
@@ -85,6 +93,24 @@ describe('--since / --until ref rejection (real git integration)', () => {
     'accepts the date %j',
     async (since) => {
       await expect(repo.findAll({ since })).resolves.toBeInstanceOf(Array);
+    },
+  );
+
+  it.each(['2024-01-01', '2024/01/01', '2024.01.01'])(
+    'accepts %j as a date although a branch or tag has that name',
+    async (since) => {
+      expect(git(['rev-parse', '--verify', '-q', `${since}^{commit}`]).trim()).not.toBe('');
+
+      const atoms = await repo.findAll({ since });
+
+      expect(atoms.map((atom) => atom.loreId)).toEqual(['feed1234']);
+    },
+  );
+
+  it.each(['2024.1.0', '2026.01.31-rc1', '01/01/2024'])(
+    'rejects the tag %j, which is not a year-first calendar date',
+    async (since) => {
+      await expect(repo.findAll({ since })).rejects.toThrow(`--since takes a date, but "${since}" is a git ref.`);
     },
   );
 

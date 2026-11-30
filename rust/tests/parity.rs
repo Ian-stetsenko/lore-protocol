@@ -578,29 +578,96 @@ fn repository_state(repo: &Repo) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Every spelling of the repository root a CLI may print, longest first so
-/// no spelling is replaced inside a longer one: the path as given, as
-/// resolved (macOS `/var` -> `/private/var`), and as git reports it. On
-/// Windows git prints the long name with forward slashes (the temp dir may
-/// be an 8.3 short name), and Node's `path.join` re-spells that with
-/// backslashes.
+/// Every spelling of the repository root a CLI may print, for `repo`.
 fn repo_roots(repo: &Repo) -> Vec<String> {
-    let mut roots = vec![repo.path().display().to_string()];
-    if let Ok(real) = repo.path().canonicalize() {
-        let real = real.display().to_string();
+    let canonical = repo
+        .path()
+        .canonicalize()
+        .ok()
+        .map(|real| real.display().to_string());
+    let toplevel = repo.git(&["rev-parse", "--show-toplevel"]);
+    root_spellings(
+        &repo.path().display().to_string(),
+        canonical.as_deref(),
+        toplevel.trim(),
+        cfg!(windows),
+    )
+}
+
+/// Root spellings, longest first so none is replaced inside a longer one:
+/// the path as given, as resolved (macOS `/var` -> `/private/var`; Windows
+/// `\\?\` verbatim prefix stripped), and as git reports it. On Windows git
+/// prints the long name with forward slashes (the temp dir may be an 8.3
+/// short name) and Node's `path.join` re-spells it with backslashes; inside
+/// a `--json` string each backslash is escaped, so that form is listed too.
+fn root_spellings(
+    given: &str,
+    canonical: Option<&str>,
+    toplevel: &str,
+    is_windows: bool,
+) -> Vec<String> {
+    let mut roots = vec![given.to_owned()];
+    if let Some(real) = canonical {
         roots.push(real.trim_start_matches(r"\\?\").to_owned());
     }
-    let toplevel = repo.git(&["rev-parse", "--show-toplevel"]);
-    let toplevel = toplevel.trim();
     if !toplevel.is_empty() {
         roots.push(toplevel.to_owned());
-        if cfg!(windows) {
+        if is_windows {
             roots.push(toplevel.replace('/', "\\"));
         }
     }
+    let json_escaped: Vec<String> = roots
+        .iter()
+        .filter(|root| root.contains('\\'))
+        .map(|root| root.replace('\\', "\\\\"))
+        .collect();
+    roots.extend(json_escaped);
     roots.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     roots.dedup();
     roots
+}
+
+#[test]
+fn root_spellings_cover_git_backslash_and_json_escaped_windows_paths() {
+    let roots = root_spellings(
+        r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpAAA",
+        Some(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\.tmpAAA"),
+        "C:/Users/runneradmin/AppData/Local/Temp/.tmpAAA",
+        true,
+    );
+    let known = KnownHistory {
+        lore_ids: HashSet::new(),
+        hashes: Vec::new(),
+    };
+    let printed = [
+        r"Lore commit-msg hook installed at C:\Users\runneradmin\AppData\Local\Temp\.tmpAAA\.git\hooks\commit-msg",
+        r#""message": "Lore commit-msg hook installed at C:\\Users\\runneradmin\\AppData\\Local\\Temp\\.tmpAAA\\.git\\hooks\\commit-msg""#,
+        "fatal: C:/Users/runneradmin/AppData/Local/Temp/.tmpAAA/x",
+        r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpAAA\.lore",
+    ];
+    let expected = [
+        r"Lore commit-msg hook installed at <repo>\.git\hooks\commit-msg",
+        r#""message": "Lore commit-msg hook installed at <repo>\\.git\\hooks\\commit-msg""#,
+        "fatal: <repo>/x",
+        r"<repo>\.lore",
+    ];
+    for (text, want) in printed.iter().zip(expected) {
+        assert_eq!(normalise(text, &roots, Compare::Exact, &known), want);
+    }
+}
+
+#[test]
+fn root_spellings_on_unix_are_the_paths_as_given() {
+    let roots = root_spellings(
+        "/var/folders/x/.tmpAAA",
+        Some("/private/var/folders/x/.tmpAAA"),
+        "/private/var/folders/x/.tmpAAA",
+        false,
+    );
+    assert_eq!(
+        roots,
+        ["/private/var/folders/x/.tmpAAA", "/var/folders/x/.tmpAAA"]
+    );
 }
 
 /// Compares one case on a fresh pair of identical repositories; returns a

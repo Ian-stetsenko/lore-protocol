@@ -17,5 +17,6 @@ pub mod squash_merger;
 pub mod staleness_detector;
 pub mod supersession_resolver;
 pub mod terminal_prompt;
+pub mod trailer_count_rule;
 pub mod trailer_parser;
 pub mod validator;

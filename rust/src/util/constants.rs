@@ -31,6 +31,10 @@ pub fn enum_values_for(key: TrailerKey) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Above this many values for one array trailer, `trailer-count` warns
+/// (validate and commit).
+pub const MAX_TRAILER_VALUES: usize = 5;
+
 pub const DEFAULT_QUERY_LIMIT: usize = 100;
 pub const DEFAULT_STALE_OLDER_THAN: &str = "6m";
 pub const DEFAULT_STALE_DRIFT_THRESHOLD: usize = 20;

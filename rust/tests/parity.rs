@@ -1050,6 +1050,25 @@ fn parity_for_commit() {
                 "--intent",
                 "feat: an intent that is far too long to fit within the seventy-two limit",
             ]),
+            // More than 5 values for one trailer: the trailer-count warning.
+            case(&[
+                "commit",
+                "--intent",
+                "feat: x",
+                "--related",
+                "11111111",
+                "--related",
+                "22222222",
+                "--related",
+                "33333333",
+                "--related",
+                "44444444",
+                "--related",
+                "55555555",
+                "--related",
+                "66666666",
+                "--no-verify-refs",
+            ]),
         ])
         .into_iter()
         .map(|c| c.compare(Compare::GeneratedIds)),

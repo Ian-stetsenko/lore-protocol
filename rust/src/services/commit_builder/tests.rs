@@ -440,6 +440,42 @@ mod validate {
     }
 
     #[test]
+    fn should_warn_trailer_count_when_a_trailer_has_more_than_5_values_like_lore_validate() {
+        let values = [
+            "11111111", "22222222", "33333333", "44444444", "55555555", "66666666",
+        ];
+        for key in [TrailerKey::Constraint, TrailerKey::Related] {
+            let f = Fixture::new();
+            let mut trailers = CommitInputTrailers::default();
+            trailers.set_array(key, strings(&values));
+
+            let issues = f.builder().validate(&with_trailers("test", trailers));
+
+            assert_eq!(
+                filter(&issues, "trailer-count"),
+                vec![&ValidationIssue::warning(
+                    "trailer-count",
+                    format!("More than 5 values for {key} (got 6)")
+                )],
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_warn_trailer_count_at_exactly_5_values() {
+        let f = Fixture::new();
+        let trailers = CommitInputTrailers {
+            related: strings(&["11111111", "22222222", "33333333", "44444444", "55555555"]),
+            ..CommitInputTrailers::default()
+        };
+
+        let issues = f.builder().validate(&with_trailers("test", trailers));
+
+        assert!(find(&issues, "trailer-count").is_none());
+    }
+
+    #[test]
     fn should_not_warn_when_message_is_within_line_limit() {
         let f = Fixture::new();
         let input = CommitInput {
@@ -514,5 +550,52 @@ mod validate {
         // 1 intent + 1 blank + 1 Lore-id + 2 constraints + 1 enum + 1 custom = 7
         let issue = find(&issues, "message-length").expect("message-length issue");
         assert_eq!(issue.message, "Message exceeds 5 lines (estimated 7)");
+    }
+}
+
+// describe('CommitBuilder and Validator agree on trailer-count')
+mod trailer_count_agreement {
+    use super::*;
+    use crate::services::atom_repository::AtomRepository;
+    use crate::services::validator::Validator;
+    use crate::test_support::{raw_commit, MockGitClient};
+
+    fn count_issues(issues: &[ValidationIssue]) -> Vec<&ValidationIssue> {
+        issues
+            .iter()
+            .filter(|issue| issue.rule == "trailer-count")
+            .collect()
+    }
+
+    #[test]
+    fn should_report_the_same_trailer_count_issue_for_a_built_message_as_validate_does() {
+        let f = Fixture::new();
+        let git = MockGitClient::new();
+        let repo = AtomRepository::new(&git, &f.parser, vec![]);
+        let validator = Validator::new(&f.parser, &repo, &f.config);
+        let input = with_trailers(
+            "feat: many constraints",
+            CommitInputTrailers {
+                constraint: strings(&["a", "b", "c", "d", "e", "f"]),
+                ..CommitInputTrailers::default()
+            },
+        );
+
+        let BuiltCommit { message, .. } = f.builder().build(&input, None);
+        let commit = raw_commit()
+            .hash("abc1234")
+            .date("2026-01-01T00:00:00Z")
+            .subject(&input.intent)
+            .body("")
+            .trailers(&f.parser.extract_trailer_block(&message))
+            .build();
+        let results = validator.validate(&[commit]).expect("validates");
+
+        let builder_issues = f.builder().validate(&input);
+        assert_eq!(
+            count_issues(&builder_issues),
+            count_issues(&results[0].issues)
+        );
+        assert_eq!(count_issues(&results[0].issues).len(), 1);
     }
 }

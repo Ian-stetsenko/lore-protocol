@@ -13,6 +13,7 @@ use crate::util::constants::{
     is_valid_lore_id, CONFIDENCE_VALUES, REVERSIBILITY_VALUES, SCOPE_RISK_VALUES,
 };
 
+use super::trailer_count_rule::find_trailer_count_issues;
 use super::trailer_parser::TrailerParser;
 
 /// The message assembled by [`CommitBuilder::build`] and the Lore-id it carries.
@@ -169,6 +170,15 @@ impl<'a> CommitBuilder<'a> {
                 ),
             ));
         }
+
+        // 7. Too many values for one trailer (shared with `lore validate`)
+        issues.extend(find_trailer_count_issues(|key| {
+            input
+                .trailers
+                .as_ref()
+                .and_then(|trailers| trailers.array(key))
+                .map_or(0, Vec::len)
+        }));
 
         issues
     }

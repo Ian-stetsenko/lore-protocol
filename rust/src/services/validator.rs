@@ -11,10 +11,8 @@ use crate::util::constants::{enum_values_for, is_valid_lore_id};
 use crate::util::Result;
 
 use super::atom_repository::AtomRepository;
+use super::trailer_count_rule::find_trailer_count_issues;
 use super::trailer_parser::TrailerParser;
-
-/// Maximum number of values of one array trailer before `trailer-count` warns.
-const MAX_TRAILER_VALUES: usize = 5;
 
 /// Validates raw commits and reports per-commit issues.
 ///
@@ -110,8 +108,10 @@ impl<'a> Validator<'a> {
         // Rule 8: Reference format valid (8-char hex)
         Self::validate_reference_formats(&trailers, &mut issues);
 
-        // Rule 9: More than 5 of any trailer type
-        Self::validate_trailer_counts(&trailers, &mut issues);
+        // Rule 9: More than MAX_TRAILER_VALUES of any trailer type (shared with CommitBuilder)
+        issues.extend(find_trailer_count_issues(|key| {
+            trailers.array_values(key).map_or(0, Vec::len)
+        }));
 
         // Rule 10: Reference existence
         self.validate_reference_existence(&trailers, &mut issues)?;
@@ -171,18 +171,6 @@ impl<'a> Validator<'a> {
                         ),
                     ));
                 }
-            }
-        }
-    }
-
-    fn validate_trailer_counts(trailers: &LoreTrailers, issues: &mut Vec<ValidationIssue>) {
-        for key in TrailerKey::ARRAY {
-            let count = trailers.array_values(key).map(Vec::len).unwrap_or(0);
-            if count > MAX_TRAILER_VALUES {
-                issues.push(ValidationIssue::warning(
-                    "trailer-count",
-                    format!("More than {MAX_TRAILER_VALUES} values for {key} (got {count})"),
-                ));
             }
         }
     }

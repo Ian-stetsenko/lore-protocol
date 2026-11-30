@@ -17,23 +17,15 @@ use crate::interfaces::git_client::{GitClient, LogOptions, RawCommit};
 use crate::types::domain::{LoreAtom, LoreId, LoreTrailers, TrailerKey};
 use crate::types::query::PathQueryOptions;
 use crate::util::constants::is_valid_lore_id;
+use crate::util::numeric_date::is_numeric_calendar_date;
 use crate::util::{LoreError, Result};
 
 use super::trailer_parser::TrailerParser;
 
-/// Values treated as dates without a ref lookup: ISO-dated (2026-01-31...)
-/// or digit-only (a year, a Unix timestamp or 20260131: git reads these as
-/// dates, but rev-parse would match them as an abbreviated commit hash).
-/// Values containing whitespace ("2 weeks ago") or starting with "-" (never
-/// a ref, and must not reach rev-parse as an option) count too; see
-/// [`is_unambiguous_date`].
-/// ASCII digits only, like the JS `\d` they mirror (Rust `\d` is Unicode).
-static DATE_SHAPES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
-    [
-        Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}").expect("valid regex"),
-        Regex::new(r"^[0-9]+$").expect("valid regex"),
-    ]
-});
+/// Digit-only values; see [`is_unambiguous_date`]. ASCII digits only, like
+/// the JS `\d` it mirrors (Rust `\d` is Unicode).
+static DIGITS_ONLY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]+$").expect("valid regex"));
 
 /// Conventional-commit scope: `type(scope): description`.
 static SCOPE_PATTERN: LazyLock<Regex> =
@@ -579,10 +571,18 @@ fn hamming_distance(a: &str, b: &str) -> usize {
     a.chars().zip(b.chars()).filter(|(x, y)| x != y).count()
 }
 
-/// Whether a date-bound value can only be a date, so the ref lookup is
-/// skipped (see [`DATE_SHAPES`]).
+/// Values treated as dates without a ref lookup, even when a ref of the same
+/// name exists (git log reads them as dates either way):
+/// - a year-first date git reads as exactly that day (see
+///   [`is_numeric_calendar_date`]);
+/// - digit-only (a year, a Unix timestamp or 20260131 -- rev-parse would
+///   match these as an abbreviated commit hash);
+/// - containing whitespace ("2 weeks ago");
+/// - starting with "-" (never a ref, and must not reach rev-parse as an
+///   option).
 fn is_unambiguous_date(value: &str) -> bool {
-    DATE_SHAPES.iter().any(|shape| shape.is_match(value))
+    is_numeric_calendar_date(value)
+        || DIGITS_ONLY.is_match(value)
         || value.chars().any(char::is_whitespace)
         || value.starts_with('-')
 }

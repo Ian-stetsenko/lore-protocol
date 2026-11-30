@@ -352,6 +352,18 @@ fn non_ascii_digit_tag(repo: &Repo) {
     repo.git(&["tag", "\u{663}\u{663}"]);
 }
 
+/// Branches and tags named like dates: year-first calendar dates (read as
+/// dates despite the ref) and look-alikes that are still refs.
+fn date_named_refs(repo: &Repo) {
+    linear_seeded(repo);
+    repo.git(&["branch", "2024-01-01"]);
+    repo.git(&["branch", "2024/01/01"]);
+    repo.git(&["tag", "2024.01.01"]);
+    repo.git(&["tag", "2024.1.0"]);
+    repo.git(&["tag", "01/01/2024"]);
+    repo.git(&["tag", "2026.01.31-rc1"]);
+}
+
 /// A repository with one staged file, ready for `lore commit`.
 fn staged(repo: &Repo) {
     linear_seeded(repo);
@@ -1217,6 +1229,27 @@ fn parity_for_date_bounds_that_are_git_refs() {
             case(&["context", "src", "--scope", "auth", "--since", "main"]),
             case(&["log", "--since", "no-such-ref-or-date"]),
         ]),
+    );
+}
+
+#[test]
+fn parity_for_date_bounds_named_like_refs() {
+    assert_parity(
+        date_named_refs,
+        both_formats(
+            [
+                "2024-01-01",
+                "2024/01/01",
+                "2024.01.01",
+                "2024.1.0",
+                "01/01/2024",
+                "2026.01.31-rc1",
+            ]
+            .into_iter()
+            .map(|value| case(&["log", "--since", value]))
+            .chain([case(&["search", "--until", "2024/01/01"])])
+            .collect(),
+        ),
     );
 }
 

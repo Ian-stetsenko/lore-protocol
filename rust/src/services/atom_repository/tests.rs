@@ -1561,6 +1561,86 @@ mod date_bounds {
         }
     }
 
+    fn ref_hint(flag: &str, value: &str) -> String {
+        format!(
+            "{flag} takes a date, but \"{value}\" is a git ref. Pass a date such as 2026-01-31 or \"2 weeks ago\"."
+        )
+    }
+
+    #[test]
+    fn year_first_dates_are_dates_even_when_a_ref_of_that_name_exists() {
+        for value in [
+            "2026/01/31",
+            "2026.01.31",
+            "2026-1-5",
+            "2026/01/31 10:00",
+            "2026-01-31T10:00",
+            "2026-01-31T10:00:00Z",
+            "2026.01.31T10:00:00.123+05:00",
+        ] {
+            // resolve_ref resolves by default here, as it would for a branch
+            // or tag named like the date.
+            let git = MockGitClient::new();
+            let repo = AtomRepository::new(&git, &PARSER, vec![]);
+
+            repo.find_all(&FindAllOptions {
+                since: Some(value.to_owned()),
+                until: Some(value.to_owned()),
+                ..FindAllOptions::default()
+            })
+            .expect(value);
+
+            assert!(ref_lookups(&git).is_empty(), "{value:?} was looked up");
+            let args = &git.log_calls()[0].0;
+            assert!(args.contains(&format!("--since={value}")), "{args:?}");
+            assert!(args.contains(&format!("--until={value}")), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn values_that_are_not_year_first_calendar_dates_are_still_looked_up() {
+        for value in [
+            "1.2.3",
+            "2026.1",
+            "release/2026-01-31",
+            "v2026.01.31",
+            "2026-01",
+            "2024.1.0",
+            "2024.13.01",
+            "2024/00/10",
+            "13.13.2026",
+            "00/01/2026",
+            "2026.01.31-rc1",
+            "2026/01/31-hotfix",
+            "2026-01-31-hotfix",
+            "2026-01-31T10",
+            "2026.01/31",
+            // git reads these as a different day or ignores the time (see
+            // util/numeric_date/tests.rs)
+            "2026-02-31",
+            "1969-12-31",
+            "0000-01-01",
+            "2026-01-31T99:99",
+            // year last: git's day/month order depends on the separator and the date
+            "31/01/2026",
+            "01.31.2026",
+            "1-31-2026",
+            "01/01/2024",
+            "12/31/2026",
+        ] {
+            let git = MockGitClient::new();
+            let repo = AtomRepository::new(&git, &PARSER, vec![]);
+
+            let result = repo.find_all(&FindAllOptions {
+                since: Some(value.to_owned()),
+                ..FindAllOptions::default()
+            });
+
+            assert_ref_rejected(result, &ref_hint("--since", value), &git);
+            assert_eq!(ref_lookups(&git), vec![format!("{value}^{{commit}}")]);
+        }
+    }
+
     #[test]
     fn non_ascii_digit_values_are_looked_up_as_refs() {
         for value in ["\u{663}\u{663}", "\u{662}\u{660}\u{662}\u{666}-01-31"] {

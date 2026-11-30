@@ -1109,6 +1109,35 @@ fn since_and_until_reject_git_refs_but_accept_dates() {
 }
 
 #[test]
+fn year_first_dates_named_like_refs_are_dates_and_look_alikes_are_refs() {
+    let repo = seeded_repo();
+    // Refs named like dates: git log reads these values as dates regardless.
+    repo.git(&["branch", "2024-01-01"]);
+    repo.git(&["branch", "2024/01/01"]);
+    repo.git(&["tag", "2024.01.01"]);
+    // Refs that only look like dates: git would silently read them as some other day.
+    repo.git(&["tag", "2024.1.0"]);
+    repo.git(&["tag", "01/01/2024"]);
+    repo.git(&["tag", "2026.01.31-rc1"]);
+
+    for date in ["2024-01-01", "2024/01/01", "2024.01.01"] {
+        repo.lore()
+            .args(["log", "--since", date])
+            .assert()
+            .success();
+    }
+    for reference in ["2024.1.0", "2026.01.31-rc1", "01/01/2024"] {
+        repo.lore()
+            .args(["log", "--since", reference])
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(format!(
+                "--since takes a date, but \"{reference}\" is a git ref."
+            )));
+    }
+}
+
+#[test]
 fn superseded_atoms_are_hidden_unless_all() {
     let repo = Repo::new();
     repo.commit("README.md", "chore: initial");

@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-11-30
+
+Bug fixes for commit-message hooks, `lore commit` warnings and `--since` / `--until` dates. Behaviour changes worth checking before you upgrade are under **Migration notes**.
+
+### Fixed
+
+- **CRLF commit messages validate**: `lore validate --commit-msg-file` accepts a message file with CRLF line endings. It used to miss the trailer block and fail with `[lore-id-present] Lore-id trailer is missing` (exit 1), so a hook with `[hooks] enforce = true` blocked the commit. The trailer parser now accepts CRLF everywhere it reads message text, which also covers `lore commit --amend` keeping the Lore-id of a CRLF HEAD commit. ([#TBD-fix/crlf-commit-msg](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-fix/crlf-commit-msg)) — thanks @TommyC81
+- **Empty `--commit-msg-file` is an error**: `lore validate --commit-msg-file ""` exits 1 with `Expected a file path, got an empty value` (text or `--json`). It used to fall back silently to validating HEAD, so a hook with an unset variable checked the wrong commit. ([#TBD-fix/empty-commit-msg-file](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-fix/empty-commit-msg-file))
+- **`lore commit` warns on more than 5 values for one trailer**: the `trailer-count` warning that `lore validate` gives (for example `More than 5 values for Related (got 6)`) is now printed by `lore commit` too, on stderr in text mode and in the JSON `warnings` array. It does not block the commit. ([#TBD-fix/commit-trailer-count-warning](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-fix/commit-trailer-count-warning))
+- **Numeric dates named like refs**: `--since` / `--until` accept numeric dates such as `2024/01/01`, `2024.01.01` or `01/01/2024` even when a branch or tag has that name, as git does. They used to exit 1 with "is a git ref". ISO dates such as `2024-01-01` were already accepted. Other refs, such as `v1.2` or `1.2.3`, are still rejected. ([#TBD-fix/since-numeric-date-refs](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-fix/since-numeric-date-refs))
+
+### Changed
+
+- **Package `files`**: removed the `schemas/` entry from `package.json`; the directory never existed and the published package is unchanged. ([#TBD-chore/package-files](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-chore/package-files))
+- **Tests**: `lore commit` JSON input has a test for a top-level `null` payload, which is rejected like any other non-object. ([#TBD-test/json-null-payload](https://github.com/Ian-stetsenko/lore-protocol/pull/TBD-test/json-null-payload))
+
+### Migration notes
+
+- **`validate --commit-msg-file ""` exits 1.** Pass the message file path, or drop the flag to validate HEAD.
+- **`lore commit` prints `trailer-count` warnings on stderr** in text mode. Scripts that require an empty stderr should check the exit code instead.
+
 ## [0.8.1] - 2026-11-27
 
 Six bugs found while auditing the docs for 0.8.0, plus small fixes. Behaviour changes worth checking before you upgrade are under **Migration notes**.

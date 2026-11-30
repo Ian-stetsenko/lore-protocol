@@ -154,6 +154,15 @@ fn should_reject_a_number_top_level() {
 }
 
 #[test]
+fn should_reject_a_null_top_level() {
+    // TS: `value === null` fails the object check and jsonTypeOf reports "null".
+    assert_eq!(
+        rejection("null"),
+        "Commit input JSON must be an object with allowed keys intent, body, trailers; got null."
+    );
+}
+
+#[test]
 fn should_reject_an_object_with_a_proto_own_key_as_unknown() {
     assert_eq!(
         rejection(r#"{"__proto__": {"intent": "evil"}}"#),

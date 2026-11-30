@@ -98,12 +98,18 @@ impl Repo {
     }
 
     pub fn git_at(&self, args: &[&str], date: &str) -> String {
+        self.git_with_dates(args, date, date)
+    }
+
+    /// Run git with distinct author and committer dates, as a rebase or
+    /// cherry-pick leaves them; returns stdout.
+    pub fn git_with_dates(&self, args: &[&str], author_date: &str, committer_date: &str) -> String {
         let output = Proc::new("git")
             .args(args)
             .current_dir(self.path())
             .envs(self.env())
-            .env("GIT_AUTHOR_DATE", date)
-            .env("GIT_COMMITTER_DATE", date)
+            .env("GIT_AUTHOR_DATE", author_date)
+            .env("GIT_COMMITTER_DATE", committer_date)
             .output()
             .expect("git runs");
         assert!(

@@ -8,10 +8,12 @@
 //! production rules rather than a stubbed `validate`.
 
 use std::cell::{Cell, RefCell};
+use std::io::Write;
+use std::rc::Rc;
 
 use super::*;
 use crate::formatters::text_formatter::TextFormatter;
-use crate::interfaces::git_client::RawCommit;
+use crate::interfaces::git_client::{CommitResult, RawCommit};
 use crate::interfaces::output_formatter::OutputFormatter;
 use crate::interfaces::prompt::{Prompt, TextPromptOptions};
 use crate::test_support::raw_commit;
@@ -80,6 +82,23 @@ fn run_commit_formatted(
     formatter: &dyn OutputFormatter,
     args: &[&str],
 ) -> Outcome {
+    let mut err = Vec::new();
+    let (result, stdout) = run_commit_into(git, prompt, formatter, args, &mut err);
+    Outcome {
+        result,
+        stdout,
+        stderr: String::from_utf8_lossy(&err).into_owned(),
+    }
+}
+
+/// Runs the command with a caller-owned stderr; returns the result and stdout.
+fn run_commit_into(
+    git: &MockGitClient,
+    prompt: &dyn Prompt,
+    formatter: &dyn OutputFormatter,
+    args: &[&str],
+    err: &mut dyn Write,
+) -> (Result<i32>, String) {
     let parser = TrailerParser::new();
     let generator = FixedLoreIdGenerator::single("a1b2c3d4");
     let config = LoreConfig::default();
@@ -96,13 +115,29 @@ fn run_commit_formatted(
         atom_repository: &repository,
     };
     let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut io = Io::new(&mut out, &mut err);
+    let mut io = Io::new(&mut out, err);
     let result = run(&parse(args), &deps, &mut io);
-    Outcome {
-        result,
-        stdout: String::from_utf8_lossy(&out).into_owned(),
-        stderr: String::from_utf8_lossy(&err).into_owned(),
+    (result, String::from_utf8_lossy(&out).into_owned())
+}
+
+/// A stderr sink the scripted git client can read while the command runs.
+#[derive(Clone, Default)]
+struct SharedStderr(Rc<RefCell<Vec<u8>>>);
+
+impl SharedStderr {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.borrow()).into_owned()
+    }
+}
+
+impl Write for SharedStderr {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -494,6 +529,40 @@ fn skips_validation_with_a_pinned_warning_and_commits_when_the_lore_id_index_can
     // The near-match pass never runs after the index build failed: the
     // failed build is the only history read (resolve, HEAD walk, delta).
     assert_eq!(git.log_call_count(), 2);
+}
+
+#[test]
+fn prints_warnings_before_running_git_commit() {
+    let git = MockGitClient::new();
+    let stderr = SharedStderr::default();
+    let stderr_at_commit: Rc<RefCell<Option<String>>> = Rc::default();
+    {
+        let stderr = stderr.clone();
+        let stderr_at_commit = Rc::clone(&stderr_at_commit);
+        git.set_commit(move |_, _| {
+            *stderr_at_commit.borrow_mut() = Some(stderr.text());
+            Ok(CommitResult {
+                hash: "abc1234".to_owned(),
+                success: true,
+            })
+        });
+    }
+    let intent = format!("feat: {}", "x".repeat(80));
+
+    let (result, _) = run_commit_into(
+        &git,
+        &MockPrompt::new(),
+        &TextFormatter::new(false),
+        &["--intent", &intent],
+        &mut stderr.clone(),
+    );
+
+    assert_eq!(result.expect("warnings never block"), 0);
+    let seen_by_git = stderr_at_commit.borrow().clone().expect("git commit ran");
+    assert_eq!(
+        seen_by_git,
+        "warning: Intent exceeds 72 characters (got 86)\n"
+    );
 }
 
 #[test]

@@ -343,6 +343,97 @@ fn json_output_preserves_key_order() {
 }
 
 // ---------------------------------------------------------------------------
+// Documented deltas from the TypeScript CLI (rust/README.md). These pin the
+// Rust side so a change in behaviour is a deliberate README edit.
+// ---------------------------------------------------------------------------
+
+/// Run the binary under a pseudo-terminal via `script(1)`, so stdout is a
+/// TTY and colour is on unless something turns it off. `None` when `script`
+/// is unavailable.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn lore_on_a_tty(repo: &Repo, args: &[&str], no_color: Option<&str>) -> Option<String> {
+    let binary = env!("CARGO_BIN_EXE_lore");
+    let mut script = Proc::new("script");
+    if cfg!(target_os = "macos") {
+        script.args(["-q", "/dev/null", binary]).args(args);
+    } else {
+        let command_line = std::iter::once(binary)
+            .chain(args.iter().copied())
+            .map(|word| format!("'{word}'"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        script.args(["-q", "-e", "-c", &command_line, "/dev/null"]);
+    }
+    script
+        .current_dir(repo.path())
+        .envs(repo.env())
+        .env_remove("NO_COLOR");
+    if let Some(value) = no_color {
+        script.env("NO_COLOR", value);
+    }
+    let output = script.output().ok()?;
+    assert!(output.status.success(), "{output:?}");
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn no_color_turns_colour_off_on_a_terminal() {
+    let repo = Repo::new();
+    repo.commit(
+        "src/a.ts",
+        &atom_message("feat: coloured", &["Lore-id: aaaa1111", "Confidence: high"]),
+    );
+    let Some(coloured) = lore_on_a_tty(&repo, &["log"], None) else {
+        eprintln!("script(1) unavailable; skipping");
+        return;
+    };
+
+    let plain = lore_on_a_tty(&repo, &["log"], Some("1")).expect("script ran once");
+
+    assert!(coloured.contains('\x1b'), "a TTY gets colour:\n{coloured}");
+    assert!(plain.contains("aaaa1111"), "{plain}");
+    // TS ignores NO_COLOR and would still colour this output.
+    assert!(
+        !plain.contains('\x1b'),
+        "NO_COLOR disables colour:\n{plain}"
+    );
+}
+
+#[test]
+fn since_without_an_iso_date_skips_the_author_date_recheck_on_path_queries() {
+    let repo = Repo::new();
+    // Authored before the bound, committed after it (a rebase or cherry-pick).
+    let message = atom_message("feat: rebased", &["Lore-id: aaaa1111"]);
+    repo.write("src/a.ts", "rebased\n");
+    repo.git(&["add", "-A"]);
+    repo.git_with_dates(
+        &["commit", "-q", "-m", &message],
+        "2024-02-01T10:00:00+00:00",
+        "2025-02-01T10:00:00+00:00",
+    );
+    let lore_ids = |since: &str| {
+        let output = repo
+            .lore()
+            .args(["context", "src/a.ts", "--since", since, "--json"])
+            .output()
+            .expect("lore runs");
+        assert!(output.status.success(), "{output:?}");
+        json(&output.stdout)["results"]
+            .as_array()
+            .expect("results array")
+            .iter()
+            .map(|atom| atom["lore_id"].as_str().expect("lore_id").to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // An ISO date re-checks the author date in both CLIs: the atom drops out.
+    assert_eq!(lore_ids("2024-06-01"), Vec::<String>::new());
+    // A non-ISO shape skips the re-check in Rust only (TS drops it here too).
+    assert_eq!(lore_ids("2024-06"), vec!["aaaa1111".to_owned()]);
+}
+
+// ---------------------------------------------------------------------------
 // init
 // ---------------------------------------------------------------------------
 

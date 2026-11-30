@@ -8,6 +8,7 @@ import {
   LORE_ID_PATTERN,
   ARRAY_TRAILER_KEYS,
   REFERENCE_TRAILER_KEYS,
+  MAX_TRAILER_VALUES,
 } from '../util/constants.js';
 import type { LoreTrailers, LoreId } from '../types/domain.js';
 
@@ -227,11 +228,11 @@ export class Validator {
     }
 
     for (const { key, count } of countChecks) {
-      if (count > 5) {
+      if (count > MAX_TRAILER_VALUES) {
         issues.push({
           severity: 'warning',
           rule: 'trailer-count',
-          message: `More than 5 values for ${key} (got ${count})`,
+          message: `More than ${MAX_TRAILER_VALUES} values for ${key} (got ${count})`,
         });
       }
     }

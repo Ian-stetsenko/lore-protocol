@@ -5,6 +5,10 @@ import type { LoreConfig } from '../../../src/types/config.js';
 import type { LoreTrailers } from '../../../src/types/domain.js';
 import { DEFAULT_CONFIG } from '../../../src/types/config.js';
 import { CustomTrailerCollection } from '../../../src/types/custom-trailer-collection.js';
+import { TrailerParser } from '../../../src/services/trailer-parser.js';
+import { Validator } from '../../../src/services/validator.js';
+import type { AtomRepository } from '../../../src/services/atom-repository.js';
+import type { ValidationIssue } from '../../../src/types/output.js';
 
 // Mock TrailerParser
 function createMockTrailerParser() {
@@ -350,6 +354,28 @@ describe('CommitBuilder', () => {
       expect(lineIssue!.severity).toBe('warning');
     });
 
+    it.each(['Constraint', 'Related'] as const)(
+      'should warn trailer-count when %s has more than 5 values, like lore validate',
+      (key) => {
+        const values = ['11111111', '22222222', '33333333', '44444444', '55555555', '66666666'];
+        const issues = builder.validate({ intent: 'test', trailers: { [key]: values } });
+
+        expect(issues.filter((i) => i.rule === 'trailer-count')).toEqual([
+          { severity: 'warning', rule: 'trailer-count', message: `More than 5 values for ${key} (got 6)` },
+        ]);
+      },
+    );
+
+    it('should not warn trailer-count at exactly 5 values', () => {
+      const input: CommitInput = {
+        intent: 'test',
+        trailers: { Related: ['11111111', '22222222', '33333333', '44444444', '55555555'] },
+      };
+
+      const issues = builder.validate(input);
+      expect(issues.find((i) => i.rule === 'trailer-count')).toBeUndefined();
+    });
+
     it('should not warn when message is within line limit', () => {
       const input: CommitInput = {
         intent: 'test',
@@ -418,5 +444,33 @@ describe('CommitBuilder', () => {
       const requiredIssues = issues.filter((i) => i.rule === 'required-trailer');
       expect(requiredIssues).toHaveLength(0);
     });
+  });
+});
+
+describe('CommitBuilder and Validator agree on trailer-count', () => {
+  it('should report the same trailer-count issue for a built message as validate does', async () => {
+    const trailerParser = new TrailerParser();
+    const builder = new CommitBuilder(trailerParser, createMockIdGenerator() as any, DEFAULT_CONFIG);
+    const validator = new Validator(trailerParser, {} as AtomRepository, DEFAULT_CONFIG);
+    const input: CommitInput = {
+      intent: 'feat: many constraints',
+      trailers: { Constraint: ['a', 'b', 'c', 'd', 'e', 'f'] },
+    };
+
+    const { message } = builder.build(input);
+    const [result] = await validator.validate([{
+      hash: 'abc1234',
+      date: '2026-01-01T00:00:00Z',
+      author: '',
+      subject: input.intent,
+      body: '',
+      trailers: trailerParser.extractTrailerBlock(message),
+      filesChanged: [],
+    }]);
+
+    const countIssues = (issues: readonly ValidationIssue[]) =>
+      issues.filter((issue) => issue.rule === 'trailer-count');
+    expect(countIssues(builder.validate(input))).toEqual(countIssues(result.issues));
+    expect(countIssues(result.issues)).toHaveLength(1);
   });
 });

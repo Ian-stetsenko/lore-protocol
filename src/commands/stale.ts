@@ -75,18 +75,27 @@ export function registerStaleCommand(
       // Filter to active atoms only (stale check on superseded atoms is not useful)
       const activeAtoms = supersessionResolver.filterActive(atoms, supersessionMap);
 
-      // Run staleness analysis; flag values override the config thresholds
-      let reports: StaleAtomReport[] = await stalenessDetector.analyze(
-        activeAtoms,
-        supersessionMap,
-        { olderThan: options.olderThan, driftThreshold: options.drift },
-      );
-
-      // The same flags also select signals: keep reports that match ANY active signal
+      // Determine selected signals up front so unselected expensive signals
+      // (specifically git drift) are skipped before running git work.
       const activeSignals: string[] = [];
       if (options.olderThan) activeSignals.push(STALE_SIGNAL.AGE);
       if (options.drift !== undefined) activeSignals.push(STALE_SIGNAL.DRIFT);
       if (options.lowConfidence) activeSignals.push(STALE_SIGNAL.LOW_CONFIDENCE);
+
+      // Run staleness analysis; flag values override the config thresholds
+      let reports: StaleAtomReport[] = await stalenessDetector.analyze(
+        activeAtoms,
+        supersessionMap,
+        activeSignals.length > 0
+          ? {
+              olderThan: options.olderThan,
+              driftThreshold: options.drift,
+              signals: new Set(activeSignals),
+            }
+          : { olderThan: options.olderThan, driftThreshold: options.drift },
+      );
+
+      // Keep reports that match ANY active signal
       if (activeSignals.length > 0) {
         reports = reports.filter(r => r.reasons.some(reason => activeSignals.includes(reason.signal)));
       }

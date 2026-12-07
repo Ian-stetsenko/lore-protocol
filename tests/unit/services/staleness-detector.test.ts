@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StalenessDetector } from '../../../src/services/staleness-detector.js';
 import type { IGitClient } from '../../../src/interfaces/git-client.js';
+import { driftQueryKey } from '../../../src/interfaces/git-client.js';
 import type { LoreConfig } from '../../../src/types/config.js';
 import type { LoreAtom, LoreTrailers, SupersessionStatus } from '../../../src/types/domain.js';
 import { CustomTrailerCollection } from '../../../src/types/custom-trailer-collection.js';
@@ -558,6 +559,76 @@ describe('StalenessDetector', () => {
 
       it('should handle empty atom list', async () => {
         const result = await detector.analyze([], makeSupersessionMap([]));
+
+        expect(result).toHaveLength(0);
+      });
+    });
+
+    describe('batch drift and signal filtering', () => {
+      it('should call countCommitsSinceBatch once with deduplicated queries and skip per-file countCommitsSince', async () => {
+        const batchMock = vi.fn(async () => new Map([
+          [driftQueryKey('hash-1', 'src/a.ts'), 25],
+          [driftQueryKey('hash-1', 'src/b.ts'), 2],
+        ]));
+        gitClient = createMockGitClient({ countCommitsSinceBatch: batchMock });
+        detector = new StalenessDetector(gitClient, config);
+
+        const atom1 = makeAtom({
+          loreId: 'aaaa1111',
+          commitHash: 'hash-1',
+          date: new Date(),
+          filesChanged: ['src/a.ts', 'src/b.ts'],
+        });
+        const atom2 = makeAtom({
+          loreId: 'bbbb2222',
+          commitHash: 'hash-1',
+          date: new Date(),
+          filesChanged: ['src/a.ts'],
+        });
+
+        const result = await detector.analyze([atom1, atom2], makeSupersessionMap([]));
+
+        expect(batchMock).toHaveBeenCalledTimes(1);
+        expect(batchMock.mock.calls[0][0]).toHaveLength(2);
+        expect(gitClient.countCommitsSince).not.toHaveBeenCalled();
+        expect(result).toHaveLength(2);
+        expect(result[0].reasons[0].description).toContain('src/a.ts has 25 commits');
+      });
+
+      it('should skip all git drift work when signals excludes drift', async () => {
+        const batchMock = vi.fn(async () => new Map());
+        gitClient = createMockGitClient({ countCommitsSinceBatch: batchMock });
+        detector = new StalenessDetector(gitClient, config);
+
+        const atom = makeAtom({
+          date: new Date(),
+          confidence: 'low',
+          filesChanged: ['src/a.ts'],
+        });
+
+        const result = await detector.analyze([atom], makeSupersessionMap([]), {
+          signals: new Set(['low-confidence']),
+        });
+
+        expect(batchMock).not.toHaveBeenCalled();
+        expect(gitClient.countCommitsSince).not.toHaveBeenCalled();
+        expect(result).toHaveLength(1);
+        expect(result[0].reasons.map((r) => r.signal)).toEqual(['low-confidence']);
+      });
+
+      it('should handle countCommitsSinceBatch errors gracefully', async () => {
+        const batchMock = vi.fn(async () => {
+          throw new Error('git log failed');
+        });
+        gitClient = createMockGitClient({ countCommitsSinceBatch: batchMock });
+        detector = new StalenessDetector(gitClient, config);
+
+        const atom = makeAtom({
+          date: new Date(),
+          filesChanged: ['src/a.ts'],
+        });
+
+        const result = await detector.analyze([atom], makeSupersessionMap([]));
 
         expect(result).toHaveLength(0);
       });

@@ -1,4 +1,5 @@
-import type { IGitClient } from '../interfaces/git-client.js';
+import type { DriftQuery, IGitClient } from '../interfaces/git-client.js';
+import { driftQueryKey } from '../interfaces/git-client.js';
 import type { LoreConfig } from '../types/config.js';
 import type { LoreAtom, SupersessionStatus } from '../types/domain.js';
 import type { StaleAtomReport, StaleReason } from '../types/output.js';
@@ -6,6 +7,14 @@ import { LORE_ID_PATTERN, STALE_SIGNAL } from '../util/constants.js';
 import { MS_PER_DAY, parseDurationMs } from '../util/duration.js';
 
 type StaleThresholds = LoreConfig['stale'];
+
+export interface StalenessAnalyzeOptions extends Partial<StaleThresholds> {
+  /**
+   * When non-empty, restricts expensive checks (such as git drift scans) to
+   * signals the caller actually requested.
+   */
+  readonly signals?: ReadonlySet<string>;
+}
 
 /** 6 months; used when the effective olderThan is not a valid duration (config only; CLI input is validated). */
 const FALLBACK_MAX_AGE_MS = 6 * 30 * MS_PER_DAY;
@@ -39,11 +48,39 @@ export class StalenessDetector {
   async analyze(
     atoms: readonly LoreAtom[],
     supersessionMap: Map<string, SupersessionStatus>,
-    overrides: Partial<StaleThresholds> = {},
+    overrides: StalenessAnalyzeOptions = {},
   ): Promise<StaleAtomReport[]> {
     const reports: StaleAtomReport[] = [];
     const now = new Date();
     const thresholds = this.resolveThresholds(overrides);
+    const shouldCheckDrift =
+      !overrides.signals || overrides.signals.size === 0 || overrides.signals.has(STALE_SIGNAL.DRIFT);
+
+    // Precompute all drift counts in one bulk git pass when supported, avoiding
+    // O(atoms * files) serial `git rev-list --count` spawns.
+    let batchDriftCounts: ReadonlyMap<string, number> | null = null;
+    if (shouldCheckDrift && this.gitClient.countCommitsSinceBatch) {
+      const queries: DriftQuery[] = [];
+      const seenKeys = new Set<string>();
+      for (const atom of atoms) {
+        for (const filePath of atom.filesChanged) {
+          const key = driftQueryKey(atom.commitHash, filePath);
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            queries.push({ path: filePath, sinceCommitHash: atom.commitHash });
+          }
+        }
+      }
+      if (queries.length > 0) {
+        try {
+          batchDriftCounts = await this.gitClient.countCommitsSinceBatch(queries);
+        } catch {
+          batchDriftCounts = new Map();
+        }
+      } else {
+        batchDriftCounts = new Map();
+      }
+    }
 
     for (const atom of atoms) {
       const reasons: StaleReason[] = [];
@@ -52,7 +89,9 @@ export class StalenessDetector {
       this.checkAge(atom, now, thresholds.olderThan, reasons);
 
       // Signal 2: Drift
-      await this.checkDrift(atom, thresholds.driftThreshold, reasons);
+      if (shouldCheckDrift) {
+        await this.checkDrift(atom, thresholds.driftThreshold, reasons, batchDriftCounts);
+      }
 
       // Signal 3: Low confidence
       this.checkLowConfidence(atom, reasons);
@@ -111,8 +150,20 @@ export class StalenessDetector {
     atom: LoreAtom,
     driftThreshold: number,
     reasons: StaleReason[],
+    batchDriftCounts: ReadonlyMap<string, number> | null,
   ): Promise<void> {
     for (const filePath of atom.filesChanged) {
+      if (batchDriftCounts !== null) {
+        const commitsSince = batchDriftCounts.get(driftQueryKey(atom.commitHash, filePath));
+        if (commitsSince !== undefined && commitsSince > driftThreshold) {
+          reasons.push({
+            signal: STALE_SIGNAL.DRIFT,
+            description: `${filePath} has ${commitsSince} commits since this atom (threshold: ${driftThreshold})`,
+          });
+        }
+        continue;
+      }
+
       try {
         const commitsSince = await this.gitClient.countCommitsSince(
           filePath,

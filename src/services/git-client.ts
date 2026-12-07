@@ -1,6 +1,15 @@
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { IGitClient, RawCommit, BlameLine, CommitResult, CommitOptions, LogOptions } from '../interfaces/git-client.js';
+import type {
+  IGitClient,
+  RawCommit,
+  BlameLine,
+  CommitResult,
+  CommitOptions,
+  LogOptions,
+  DriftQuery,
+} from '../interfaces/git-client.js';
+import { driftQueryKey } from '../interfaces/git-client.js';
 import { GitError } from '../util/errors.js';
 
 const execFile = promisify(execFileCb);
@@ -252,6 +261,124 @@ export class GitClient implements IGitClient {
       `:(top)${path}`,
     ]);
     return parseInt(stdout.trim(), 10);
+  }
+
+  /**
+   * Compute drift counts for many `(sinceCommitHash, path)` pairs in a single
+   * `git log --name-only --no-renames -c` pass over HEAD.
+   *
+   * Replaces O(atoms * files) serial `git rev-list --count` spawns, which take
+   * minutes on Windows and large lore corpora. Paths from `--name-only` are
+   * always repository-relative regardless of cwd (preserving #60). `-c` includes
+   * merge conflict resolutions so counts align with `rev-list -- <path>` on
+   * merged histories (the only residual difference is git's TREESAME side-branch
+   * pruning on reverted merges, acceptable for a drift threshold heuristic).
+   */
+  async countCommitsSinceBatch(
+    queries: readonly DriftQuery[],
+  ): Promise<ReadonlyMap<string, number>> {
+    const counts = new Map<string, number>();
+    if (queries.length === 0) {
+      return counts;
+    }
+
+    const wantedPaths = new Set(queries.map((q) => q.path));
+    const stdout = await this.exec([
+      'log',
+      `--format=%x1E%H%x1F%P`,
+      '--name-only',
+      '--no-renames',
+      '-c',
+      'HEAD',
+    ]);
+
+    const parentsByHash = new Map<string, readonly string[]>();
+    const commitsByFile = new Map<string, string[]>();
+
+    for (const chunk of stdout.split(RECORD_SEP)) {
+      if (!chunk.trim()) continue;
+      const newlineIndex = chunk.indexOf('\n');
+      const header = (newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex)).trim();
+      const [hash, parentsStr] = header.split(FIELD_SEP);
+      if (!hash) continue;
+
+      const parents = (parentsStr ?? '').trim().split(' ').filter(Boolean);
+      parentsByHash.set(hash, parents);
+
+      if (newlineIndex !== -1) {
+        const fileLines = chunk.slice(newlineIndex + 1).split(/\r?\n/);
+        for (const rawLine of fileLines) {
+          const filePath = rawLine.trim();
+          if (!filePath || !wantedPaths.has(filePath)) continue;
+          let list = commitsByFile.get(filePath);
+          if (!list) {
+            list = [];
+            commitsByFile.set(filePath, list);
+          }
+          list.push(hash);
+        }
+      }
+    }
+
+    const resolveFullHash = (inputHash: string): string | null => {
+      if (parentsByHash.has(inputHash)) {
+        return inputHash;
+      }
+      let match: string | null = null;
+      for (const fullHash of parentsByHash.keys()) {
+        if (fullHash.startsWith(inputHash)) {
+          if (match !== null) {
+            return null; // ambiguous prefix
+          }
+          match = fullHash;
+        }
+      }
+      return match;
+    };
+
+    const ancestorsCache = new Map<string, ReadonlySet<string>>();
+    const getAncestors = (fullHash: string): ReadonlySet<string> => {
+      const cached = ancestorsCache.get(fullHash);
+      if (cached) return cached;
+
+      const visited = new Set<string>();
+      const stack = [fullHash];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (visited.has(current)) continue;
+        visited.add(current);
+        const parents = parentsByHash.get(current);
+        if (parents) {
+          for (const parent of parents) {
+            if (!visited.has(parent)) {
+              stack.push(parent);
+            }
+          }
+        }
+      }
+      ancestorsCache.set(fullHash, visited);
+      return visited;
+    };
+
+    for (const query of queries) {
+      const fullHash = resolveFullHash(query.sinceCommitHash);
+      if (fullHash === null) {
+        continue;
+      }
+      const ancestors = getAncestors(fullHash);
+      const touching = commitsByFile.get(query.path);
+      let count = 0;
+      if (touching) {
+        for (const commitHash of touching) {
+          if (!ancestors.has(commitHash)) {
+            count += 1;
+          }
+        }
+      }
+      counts.set(driftQueryKey(query.sinceCommitHash, query.path), count);
+    }
+
+    return counts;
   }
 
   async resolveRef(ref: string): Promise<string> {

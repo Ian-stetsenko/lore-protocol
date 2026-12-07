@@ -114,6 +114,20 @@ describe('registerStaleCommand threshold flags', () => {
     expect(result.atoms.map((r: StaleAtomReport) => r.reasons[0].signal)).toEqual([STALE_SIGNAL.AGE]);
   });
 
+  it('should forward selected signals to analyze so unselected drift work is skipped', async () => {
+    const harness = buildHarness();
+
+    await runStale(harness, '--low-confidence');
+
+    expect(harness.analyze).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.any(Map),
+      expect.objectContaining({
+        signals: new Set([STALE_SIGNAL.LOW_CONFIDENCE]),
+      }),
+    );
+  });
+
   it.each(['30', 'x', '6M', '-1d'])('should reject --older-than %j', async (value) => {
     const harness = buildHarness();
 

@@ -216,16 +216,41 @@ export class Validator {
   }
 
   private countMessageLines(commit: RawCommit): number {
+    const body = commit.body.replace(/\r+(?=\n|$)/g, '').trimEnd();
+    const trailers = commit.trailers.replace(/\r+(?=\n|$)/g, '').trimEnd();
     let count = 1; // subject line
-    if (commit.body.trim()) {
+    if (body.trim()) {
       count += 1; // blank line between subject and body
-      count += commit.body.split('\n').length;
+      count += body.split('\n').length;
     }
-    if (commit.trailers.trim()) {
+    if (trailers.trim() && !this.bodyIncludesTrailerBlock(body, trailers)) {
       count += 1; // blank line before trailers
-      count += commit.trailers.split('\n').length;
+      count += trailers.split('\n').length;
     }
     return count;
+  }
+
+  /**
+   * Git's %b (and hook-mode post-subject body) already includes the trailer
+   * paragraph at the end of `body`, whereas unit-test fixtures often pass a
+   * narrative-only `body` alongside a separate `trailers` string. Detect when
+   * `body` already ends with the same trailer block so we never count it twice.
+   */
+  private bodyIncludesTrailerBlock(body: string, trailers: string): boolean {
+    if (!body.trim()) {
+      return false;
+    }
+    const extracted = this.trailerParser.extractTrailerBlock(body);
+    if (!extracted) {
+      return false;
+    }
+    const firstLine = trailers.trimStart().split('\n')[0] ?? '';
+    const colonIndex = firstLine.indexOf(':');
+    if (colonIndex <= 0) {
+      return false;
+    }
+    const firstKeyPrefix = firstLine.slice(0, colonIndex + 1);
+    return extracted.split('\n').some((line) => line.startsWith(firstKeyPrefix));
   }
 
   /**

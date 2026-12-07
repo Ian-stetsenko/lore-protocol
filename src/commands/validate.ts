@@ -61,14 +61,20 @@ export function registerValidateCommand(
         // Hook mode: validate a commit message file before the commit exists
         const content = await readFile(commitMsgFile, 'utf-8');
         const trailerBlock = trailerParser.extractTrailerBlock(content);
-        const lines = content.split('\n');
+        const normalized = content.replace(/\r+(?=\n|$)/g, '').trimEnd();
+        const lines = normalized.split('\n');
+        // Mirror GitClient's %s / %b split: line 0 is the subject, lines after
+        // the separator blank line form the body (keeping any trailing trailer
+        // block so Validator counts the message's real lines once).
+        const rest = lines.slice(1);
+        const bodyLines = rest[0] === '' ? rest.slice(1) : rest;
         rawCommits = [{
           hash: '(pending)',
           date: new Date().toISOString(),
           author: '',
           // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not counted
           subject: (lines[0] ?? '').trim(),
-          body: content,
+          body: bodyLines.join('\n'),
           trailers: trailerBlock,
           filesChanged: [],
         }];

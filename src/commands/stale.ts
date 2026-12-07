@@ -4,7 +4,7 @@ import type { SupersessionResolver } from '../services/supersession-resolver.js'
 import type { StalenessDetector } from '../services/staleness-detector.js';
 import type { PathResolver } from '../services/path-resolver.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
-import type { LoreAtom, SupersessionStatus } from '../types/domain.js';
+import type { SupersessionStatus } from '../types/domain.js';
 import type { PathQueryOptions } from '../types/query.js';
 import type { FormattableStalenessResult, StaleAtomReport } from '../types/output.js';
 import { STALE_SIGNAL } from '../util/constants.js';
@@ -50,7 +50,7 @@ export function registerStaleCommand(
       const options = mergeOptions<StaleCommandOptions>(command);
       const { atomRepository, supersessionResolver, stalenessDetector, pathResolver, getFormatter } = deps;
 
-      let atoms: LoreAtom[];
+      let atomsPromise: ReturnType<AtomRepository['findAll']>;
 
       if (target) {
         const parsedTarget = pathResolver.parseTarget(target);
@@ -64,13 +64,23 @@ export function registerStaleCommand(
           maxCommits: null,
           since: null,
         };
-        atoms = await atomRepository.findByTarget(gitLogArgs, queryOptions);
+        atomsPromise = atomRepository.findByTarget(gitLogArgs, queryOptions);
       } else {
-        atoms = await atomRepository.findAll();
+        atomsPromise = atomRepository.findAll();
       }
 
-      // Compute supersession for dependency-orphan detection
-      const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(atoms);
+      // Compute supersession for active filtering and dependency-orphan detection.
+      // Path-targeted runs load HEAD-wide superseding atoms so cross-file
+      // supersessions retire path atoms and flag orphaned dependencies. That
+      // walk is its own git log, so it runs beside the path query.
+      const [atoms, supersedingAtoms] = await Promise.all([
+        atomsPromise,
+        target ? atomRepository.findSupersedingAtoms() : undefined,
+      ]);
+      const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(
+        atoms,
+        supersedingAtoms,
+      );
 
       // Filter to active atoms only (stale check on superseded atoms is not useful)
       const activeAtoms = supersessionResolver.filterActive(atoms, supersessionMap);

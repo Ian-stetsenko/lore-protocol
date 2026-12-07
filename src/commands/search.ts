@@ -52,7 +52,7 @@ export function registerSearchCommand(
     .option('--until <date>', 'Only consider commits before this date')
     .option('--all', 'Include superseded entries')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan (supersession may be incomplete)', parsePositiveInt)
+    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
     .action(async (_options: SearchCommandOptions, command: Command) => {
       const options = mergeOptions<SearchCommandOptions>(command);
       const { atomRepository, supersessionResolver, searchFilter, getFormatter } = deps;
@@ -71,18 +71,32 @@ export function registerSearchCommand(
         maxCommits: options.maxCommits ?? null,
       };
 
-      // Get all atoms with date range and scan-level filters
-      let atoms = await atomRepository.findAll({
-        since: searchOptions.since ?? undefined,
-        until: searchOptions.until ?? undefined,
-        maxCommits: searchOptions.maxCommits ?? undefined,
-      });
+      // Get all atoms with date range and scan-level filters. When date/commit
+      // bounds narrow findAll(), supplement with HEAD-wide superseding atoms so
+      // cross-file supersessions stay accurate; that walk is its own git log, so
+      // it runs beside the narrowed fetch.
+      const narrowedFetch = Boolean(
+        searchOptions.since || searchOptions.until || searchOptions.maxCommits,
+      );
+      const [allAtoms, supersedingAtoms] = await Promise.all([
+        atomRepository.findAll({
+          since: searchOptions.since ?? undefined,
+          until: searchOptions.until ?? undefined,
+          maxCommits: searchOptions.maxCommits ?? undefined,
+        }),
+        narrowedFetch ? atomRepository.findSupersedingAtoms() : undefined,
+      ]);
+
+      // Compute supersession BEFORE attribute filtering so a superseding atom
+      // that does not match --text/--author/--scope/--has/--confidence still
+      // retires its target.
+      const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(
+        allAtoms,
+        supersedingAtoms,
+      );
 
       // Apply filters via SearchFilter service
-      atoms = searchFilter.applyFilters(atoms, searchOptions);
-
-      // Compute supersession on full set so each atom's status is available to the formatter
-      const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(atoms);
+      const atoms = searchFilter.applyFilters(allAtoms, searchOptions);
 
       const totalAtoms = atoms.length;
 

@@ -55,6 +55,7 @@ describe('executePathQuery — --limit as post-supersession result cap', () => {
         findByTarget: mockFindByTarget,
         findByScope: vi.fn(),
         resolveFollowLinks: vi.fn(),
+        findSupersedingAtoms: vi.fn().mockResolvedValue([]),
       } as any,
       supersessionResolver: {
         resolve: mockResolve,

@@ -12,36 +12,60 @@ export class SupersessionResolver {
    * Given a set of atoms, compute which are superseded and by whom.
    * Returns a map from LoreId to SupersessionStatus.
    *
-   * Logic: iterate all atoms. For each atom that has `Supersedes` trailers,
-   * mark the referenced atoms as superseded (supersededBy = this atom's loreId).
-   * Handle transitive chains: if A supersedes B and B supersedes C,
-   * both B and C are superseded.
+   * When `supersedingAtoms` is supplied (e.g., HEAD-wide atoms carrying
+   * `Supersedes:` trailers for a path- or filter-scoped query), edges from
+   * those atoms participate in both direct and transitive supersession so
+   * cross-file supersessions retire matching atoms (and mark superseded
+   * `Depends-on` targets for staleness checks) without polluting `statusMap`
+   * with unrelated ids.
    */
-  resolve(atoms: readonly LoreAtom[]): Map<string, SupersessionStatus> {
+  resolve(
+    atoms: readonly LoreAtom[],
+    supersedingAtoms?: readonly LoreAtom[],
+  ): Map<string, SupersessionStatus> {
     const statusMap = new Map<string, SupersessionStatus>();
+    const trackedDeps = new Set<string>();
 
-    // Initialize all atoms as not superseded
+    // Initialize all target atoms as not superseded
     for (const atom of atoms) {
       statusMap.set(atom.loreId, {
         superseded: false,
         supersededBy: null,
       });
+      if (supersedingAtoms && supersedingAtoms.length > 0) {
+        for (const depId of atom.trailers['Depends-on']) {
+          if (LORE_ID_PATTERN.test(depId)) {
+            trackedDeps.add(depId);
+          }
+        }
+      }
     }
 
-    // Build a lookup map for quick access
+    // Build edge universe: target atoms plus any external superseding atoms.
+    // Every target atom contributes its own edges (copies of a duplicated
+    // Lore-id included); externals are added once per Lore-id.
     const atomById = new Map<string, LoreAtom>();
+    const edgeAtoms: LoreAtom[] = [...atoms];
     for (const atom of atoms) {
       atomById.set(atom.loreId, atom);
     }
+    if (supersedingAtoms) {
+      for (const atom of supersedingAtoms) {
+        if (!atomById.has(atom.loreId)) {
+          atomById.set(atom.loreId, atom);
+          edgeAtoms.push(atom);
+        }
+      }
+    }
 
     // First pass: mark direct supersessions
-    for (const atom of atoms) {
+    for (const atom of edgeAtoms) {
       for (const supersededId of atom.trailers.Supersedes) {
         if (!LORE_ID_PATTERN.test(supersededId)) {
           continue;
         }
 
-        if (statusMap.has(supersededId)) {
+        if (statusMap.has(supersededId) || trackedDeps.has(supersededId)) {
           statusMap.set(supersededId, {
             superseded: true,
             supersededBy: atom.loreId,
@@ -53,7 +77,7 @@ export class SupersessionResolver {
     // Second pass: resolve transitive chains
     // If A supersedes B and B supersedes C, then C is also superseded.
     // We walk the chain from each superseding atom downward.
-    this.resolveTransitiveChains(atoms, atomById, statusMap);
+    this.resolveTransitiveChains(edgeAtoms, atomById, statusMap, trackedDeps);
 
     return statusMap;
   }
@@ -82,6 +106,7 @@ export class SupersessionResolver {
     atoms: readonly LoreAtom[],
     atomById: Map<string, LoreAtom>,
     statusMap: Map<string, SupersessionStatus>,
+    trackedDeps: ReadonlySet<string>,
   ): void {
     for (const atom of atoms) {
       if (atom.trailers.Supersedes.length === 0) {
@@ -106,11 +131,11 @@ export class SupersessionResolver {
           continue;
         }
 
-        // Mark as superseded if it exists in our atom set
-        if (statusMap.has(currentId)) {
-          const currentStatus = statusMap.get(currentId)!;
+        // Mark as superseded if it exists in our atom set or tracked dependencies
+        if (statusMap.has(currentId) || trackedDeps.has(currentId)) {
+          const currentStatus = statusMap.get(currentId);
           // Only update if not already marked superseded (preserve first superseder)
-          if (!currentStatus.superseded) {
+          if (!currentStatus?.superseded) {
             statusMap.set(currentId, {
               superseded: true,
               supersededBy: atom.loreId,

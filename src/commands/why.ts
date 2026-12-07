@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
 import type { AtomRepository } from '../services/atom-repository.js';
+import type { SupersessionResolver } from '../services/supersession-resolver.js';
 import type { PathResolver } from '../services/path-resolver.js';
 import type { IGitClient } from '../interfaces/git-client.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
@@ -14,12 +15,14 @@ import { LoreError } from '../util/errors.js';
  * Uses git blame to find the commit for each line, then extracts Lore trailers.
  *
  * Performance: queries only the specific blame commits (one git log per unique hash)
- * rather than loading all atoms from history.
+ * rather than loading all atoms from history. One more git log loads the
+ * HEAD-wide superseding atoms and runs beside those lookups.
  */
 export function registerWhyCommand(
   program: Command,
   deps: {
     atomRepository: AtomRepository;
+    supersessionResolver: SupersessionResolver;
     gitClient: IGitClient;
     pathResolver: PathResolver;
     getFormatter: () => IOutputFormatter;
@@ -29,7 +32,7 @@ export function registerWhyCommand(
     .command('why <target>')
     .description('Decision context for a specific line or line range')
     .action(async (target: string) => {
-      const { atomRepository, gitClient, pathResolver, getFormatter } = deps;
+      const { atomRepository, supersessionResolver, gitClient, pathResolver, getFormatter } = deps;
 
       const parsedTarget = pathResolver.parseTarget(target);
 
@@ -60,6 +63,11 @@ export function registerWhyCommand(
       // For each unique commit hash, use atomRepository to look up the atom
       const atoms: LoreAtom[] = [];
       const seenLoreIds = new Set<string>();
+
+      // The superseding-atom walk is its own git log: start it before the
+      // lookups so both run side by side.
+      const supersedingAtomsPromise =
+        commitHashes.size > 0 ? atomRepository.findSupersedingAtoms() : undefined;
 
       for (const hash of commitHashes) {
         const atom = await atomRepository.findByCommitHash(hash);
@@ -95,14 +103,12 @@ export function registerWhyCommand(
         meta,
       };
 
-      // Build a minimal supersession map (no supersession filtering for why)
-      const supersessionMap = new Map<string, SupersessionStatus>();
-      for (const atom of atoms) {
-        supersessionMap.set(atom.loreId, {
-          superseded: false,
-          supersededBy: null,
-        });
-      }
+      // Populate accurate supersession status without hiding the blamed commits
+      const supersedingAtoms = atoms.length > 0 ? await supersedingAtomsPromise : [];
+      const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(
+        atoms,
+        supersedingAtoms,
+      );
 
       const formattable: FormattableQueryResult = {
         result,

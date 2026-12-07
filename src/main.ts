@@ -144,6 +144,7 @@ async function main(): Promise<void> {
 
   registerWhyCommand(program, {
     atomRepository,
+    supersessionResolver,
     gitClient,
     pathResolver,
     getFormatter,

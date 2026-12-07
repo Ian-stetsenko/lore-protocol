@@ -33,14 +33,21 @@ interface Harness {
   readonly findByScope: ReturnType<typeof vi.fn>;
   readonly findByTarget: ReturnType<typeof vi.fn>;
   readonly formatQueryResult: ReturnType<typeof vi.fn>;
+  readonly findSupersedingAtoms: ReturnType<typeof vi.fn>;
 }
 
 function buildHarness(register: Register): Harness {
   const findByScope = vi.fn().mockResolvedValue([]);
   const findByTarget = vi.fn().mockResolvedValue([]);
+  const findSupersedingAtoms = vi.fn().mockResolvedValue([]);
   const formatQueryResult = vi.fn(() => '');
   const deps = {
-    atomRepository: { findByScope, findByTarget, resolveFollowLinks: vi.fn() },
+    atomRepository: {
+      findByScope,
+      findByTarget,
+      resolveFollowLinks: vi.fn(),
+      findSupersedingAtoms,
+    },
     supersessionResolver: {
       resolve: vi.fn(() => new Map()),
       filterActive: vi.fn((atoms: readonly unknown[]) => atoms),
@@ -58,7 +65,7 @@ function buildHarness(register: Register): Harness {
   const program = new Command();
   program.exitOverride();
   register(program, deps);
-  return { program, findByScope, findByTarget, formatQueryResult };
+  return { program, findByScope, findByTarget, findSupersedingAtoms, formatQueryResult };
 }
 
 describe.each(COMMANDS)('lore %s [target]', (name, register) => {
@@ -84,6 +91,23 @@ describe.each(COMMANDS)('lore %s [target]', (name, register) => {
 
     expect(harness.findByTarget).toHaveBeenCalledTimes(1);
     expect(harness.findByScope).not.toHaveBeenCalled();
+  });
+
+  it('should start the superseding-atom walk before the target query finishes', async () => {
+    let finishQuery = (): void => undefined;
+    const harness = buildHarness(register);
+    harness.findByTarget.mockReturnValue(
+      new Promise<readonly never[]>((resolve) => {
+        finishQuery = () => resolve([]);
+      }),
+    );
+
+    const run = harness.program.parseAsync(['node', 'lore', name, 'src/']);
+    await vi.waitFor(() => expect(harness.findSupersedingAtoms).toHaveBeenCalledTimes(1));
+
+    expect(harness.findByTarget).toHaveBeenCalledTimes(1);
+    finishQuery();
+    await run;
   });
 
   it('should exit 1 when neither a target nor --scope is given', async () => {

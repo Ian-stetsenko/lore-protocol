@@ -55,7 +55,11 @@ export async function executePathQuery(
     since: options.since ?? null,
   };
 
-  // Step 1: Resolve target or use --scope (--scope wins when both are given)
+  // Step 1: Resolve target or use --scope (--scope wins when both are given).
+  // Step 3's superseding-atom walk is its own git log, so it starts first and
+  // runs beside the target/scope query.
+  const supersedingAtomsPromise =
+    queryOptions.scope || target ? atomRepository.findSupersedingAtoms() : undefined;
   let atoms: LoreAtom[];
   let targetType: TargetType | 'search' | 'global';
   let targetDisplay: string;
@@ -81,8 +85,13 @@ export async function executePathQuery(
 
   const totalAtoms = atoms.length;
 
-  // Step 3: Compute supersession
-  const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(atoms);
+  // Step 3: Compute supersession against HEAD-wide superseding atoms so
+  // cross-file supersessions still retire matching atoms on this path/scope
+  const supersedingAtoms = atoms.length > 0 ? await supersedingAtomsPromise : [];
+  const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(
+    atoms,
+    supersedingAtoms,
+  );
 
   // Step 4: Filter superseded atoms unless --all
   let displayAtoms: readonly LoreAtom[];
@@ -127,6 +136,6 @@ export function addPathQueryOptions(cmd: Command): Command {
     .option('--all', 'Include superseded entries')
     .option('--author <email>', 'Filter by commit author')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan (supersession may be incomplete)', parsePositiveInt)
+    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
     .option('--since <date>', 'Only consider commits after this date');
 }

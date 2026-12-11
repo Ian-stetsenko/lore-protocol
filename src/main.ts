@@ -199,15 +199,18 @@ async function main(): Promise<void> {
     getFormatter,
   });
 
+  const hookScriptGenerator = new HookScriptGenerator();
+  const hookInstaller = new HookInstaller(hookScriptGenerator, config.hooks);
+
   registerDoctorCommand(program, {
     atomRepository,
     configLoader,
     getFormatter,
     supersessionResolver,
+    hookInstaller,
+    gitClient,
   });
 
-  const hookScriptGenerator = new HookScriptGenerator();
-  const hookInstaller = new HookInstaller(hookScriptGenerator, config.hooks);
   registerHooksCommand(program, {
     hookInstaller,
     gitClient,

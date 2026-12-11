@@ -8,6 +8,7 @@ import type { LoreConfig } from '../../../src/types/config.js';
 import { STALE_SIGNAL } from '../../../src/util/constants.js';
 import type { AtomRepository } from '../../../src/services/atom-repository.js';
 import type { IConfigLoader } from '../../../src/interfaces/config-loader.js';
+import type { HookStatus, IHookInstaller } from '../../../src/interfaces/hook-installer.js';
 import type { LoreAtom, LoreId } from '../../../src/types/domain.js';
 import { CustomTrailerCollection } from '../../../src/types/custom-trailer-collection.js';
 import { JsonFormatter } from '../../../src/formatters/json-formatter.js';
@@ -61,6 +62,14 @@ function createMockConfigLoader(): IConfigLoader {
   };
 }
 
+function createCurrentHookInstaller(): IHookInstaller {
+  return {
+    install: vi.fn(),
+    uninstall: vi.fn(),
+    inspect: vi.fn(async (): Promise<HookStatus> => 'current'),
+  };
+}
+
 async function runDoctorFormatted(
   formatter: IOutputFormatter,
   atomRepository: AtomRepository,
@@ -75,6 +84,8 @@ async function runDoctorFormatted(
       configLoader,
       getFormatter: () => formatter,
       supersessionResolver: new SupersessionResolver(),
+      hookInstaller: createCurrentHookInstaller(),
+      gitClient: { getRepoRoot: vi.fn(async () => '/repo') } as unknown as IGitClient,
     });
     await program.parseAsync(['node', 'lore', 'doctor', ...argv]);
     return log.mock.calls.map((args) => args.join(' ')).join('\n');
@@ -221,7 +232,7 @@ describe('doctor command', () => {
       'Lore-id uniqueness',
       'Reference resolution (skipped)',
     ]);
-    expect(names).toHaveLength(4);
+    expect(names).toHaveLength(5);
     expect(process.exitCode).toBeUndefined();
   });
 

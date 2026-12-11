@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`--compact` on query commands**: `context`, `constraints`, `rejected`, `directives`, `tested` / `coverage`, `why`, `search` and `log` take `--compact`. JSON results leave out `commit`, `author`, `body` and `files_changed` (the keys are absent, not null), the document is printed on one line, and `meta` gains `"compact": true`. Text output prints each atom's intent instead of its body. Output without the flag is unchanged and `lore_version` stays `"1.0"`. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+- **`lore context --only <keys>`**: picks the trailers to show, comma-separated, for example `--only constraint,rejected,directive`. Keys match in any case, with `-` or `_` (`Not-tested`, `not_tested`); duplicates collapse. Atoms that carry none of the selected trailers are dropped, as on the narrow verbs. Custom trailers such as `Co-Authored-By` are still shown on the atoms that remain, as on the narrow verbs, and never select an atom. An unknown key, an empty entry or `lore-id` exits 1 and lists the allowed keys. With `--compact`, one `lore context <path> --only constraint,rejected,directive --compact --json` replaces the three-command agent pre-query at a fraction of the size; the agent skills in `skills/` now recommend it. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
 
 ### Changed
 

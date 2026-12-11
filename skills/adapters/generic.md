@@ -10,12 +10,10 @@ Lore embeds structured decision context (constraints, rejected alternatives, dir
 
 ## Before Modifying Any File
 
-Run these commands for every file or directory you are about to change:
+Run this for every file or directory you are about to change:
 
 ```sh
-lore constraints <path> --json
-lore rejected <path> --json
-lore directives <path> --json
+lore context <path> --only constraint,rejected,directive --compact --json
 ```
 
 - **Constraint** = hard requirement. Do not violate.

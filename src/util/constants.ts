@@ -15,6 +15,11 @@ export const LORE_TRAILER_KEYS: readonly TrailerKey[] = [
   'Related',
 ];
 
+/** Trailers a query can select (`context --only`); Lore-id is on every atom. */
+export const SELECTABLE_TRAILER_KEYS: readonly TrailerKey[] = LORE_TRAILER_KEYS.filter(
+  (key) => key !== 'Lore-id',
+);
+
 export const ARRAY_TRAILER_KEYS: readonly ArrayTrailerKey[] = [
   'Constraint',
   'Rejected',

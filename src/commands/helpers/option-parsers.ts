@@ -1,3 +1,4 @@
+import type { TrailerKey } from '../../types/domain.js';
 import { parseDurationMs } from '../../util/duration.js';
 
 /**
@@ -45,4 +46,33 @@ export function parseFilePath(value: string): string {
     throw new Error('Expected a file path, got an empty value');
   }
   return value;
+}
+
+/** Fold a trailer key to one spelling: `Not-tested`, `not-tested` and `not_tested` match. */
+function normalizeTrailerKey(key: string): string {
+  return key.trim().toLowerCase().replace(/_/g, '-');
+}
+
+/**
+ * Build a coercer for a comma-separated list of trailer keys, such as
+ * `constraint,rejected,directive`. Keys match case-insensitively, with `-` or
+ * `_`; duplicates collapse. An empty list, an empty entry or a key outside
+ * `allowed` throws, naming the allowed keys.
+ */
+export function trailerKeyListParser<K extends TrailerKey>(
+  allowed: readonly K[],
+): (value: string) => K[] {
+  const keysBySpelling = new Map(allowed.map((key) => [normalizeTrailerKey(key), key]));
+  const allowedList = [...keysBySpelling.keys()].join(', ');
+
+  return (value: string): K[] => {
+    const selected = value.split(',').map((entry) => {
+      const key = keysBySpelling.get(normalizeTrailerKey(entry));
+      if (key === undefined) {
+        throw new Error(`Expected trailer keys from ${allowedList}, got "${entry.trim()}"`);
+      }
+      return key;
+    });
+    return [...new Set(selected)];
+  };
 }

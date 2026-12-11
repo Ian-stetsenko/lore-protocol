@@ -110,7 +110,7 @@ lore search --text "session" --confidence high
 |---------|-------------|
 | `lore init` | Initialize `.lore/` config in repository |
 | `lore commit` | Create a Lore-enriched commit |
-| `lore context [target]` | Full lore summary for a code region |
+| `lore context [target]` | Full lore summary for a code region (`--only <keys>` to pick trailers) |
 | `lore constraints [target]` | Active constraints for a code region |
 | `lore rejected [target]` | Previously rejected alternatives for a code region |
 | `lore directives [target]` | Active forward-looking warnings for a code region |
@@ -225,7 +225,13 @@ lore constraints src/services/auth.ts --compact --json
 
 ## For AI Agents
 
-Lore is designed with AI coding agents as first-class consumers. Before modifying code, an agent should query:
+Lore is designed with AI coding agents as first-class consumers. Before modifying code, an agent should query the constraints, rejected approaches and directives in one call:
+
+```sh
+lore context src/services/auth.ts --only constraint,rejected,directive --compact --json
+```
+
+`--only` keeps the listed trailers (comma-separated, any case, `-` or `_`) and drops atoms that carry none of them. Custom trailers such as `Co-Authored-By` are still shown on the atoms that remain. Or query one kind at a time:
 
 ```sh
 # What constraints must I respect?
@@ -272,7 +278,7 @@ Pre-built instruction files ship with the package in `skills/`. Copy one file in
 | **Aider** | See `skills/adapters/aider.md` |
 | **Other** | Paste `skills/adapters/generic.md` into your agent's system prompt |
 
-Each adapter teaches the agent to: query `lore constraints`/`rejected`/`directives` before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
+Each adapter teaches the agent to: query constraints, rejected approaches and directives (`lore context <path> --only constraint,rejected,directive --compact --json`) before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
 
 The paths above assume a global install (`npm install -g lore-protocol`). For a project-local install, use `node_modules/lore-protocol/skills/...` instead.
 

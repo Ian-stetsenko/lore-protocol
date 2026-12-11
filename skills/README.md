@@ -19,7 +19,7 @@ Pick your agent, copy one file:
 
 Every adapter tells the agent:
 
-1. **Query before modifying** -- run `lore constraints`, `lore rejected`, and `lore directives` for files being changed
+1. **Query before modifying** -- run `lore context <path> --only constraint,rejected,directive --compact --json` for files being changed
 2. **Respect what it finds** -- constraints are inviolable, rejected approaches are off-limits, directives are standing orders
 3. **Commit with Lore** -- pass JSON to `lore commit` (heredoc or `--file`) with the right trailers
 4. **The JSON schema** -- exact format for `lore commit` JSON input

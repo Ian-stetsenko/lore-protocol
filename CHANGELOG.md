@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Narrow queries list only matching atoms**: `lore constraints`, `rejected`, `directives` and `tested` / `coverage` drop atoms that carry none of the trailers the command shows, in text and JSON. They used to list every atom on the path, most of them with an empty `trailers` object. `meta.total_atoms` counts the matching atoms before supersession and `--limit`, and `--limit N` returns up to N matching atoms. Supersession is still worked out over every atom, so an atom without the trailer still retires the atoms it supersedes. `lore context` is unchanged. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+
+### Migration notes
+
+- **Narrow queries return fewer results.** `constraints`, `rejected`, `directives` and `tested` no longer list atoms without the trailer, and `meta.total_atoms` counts only the matching atoms. Scripts that used these commands to list every atom on a path should use `lore context` or `lore log` instead.
+
 ## [0.9.0] - 2026-12-12
 
 Supersession across files, a much faster `lore stale`, correct message-length counts, and one switch that decides whether warnings block commits. Behaviour changes worth checking before you upgrade are under **Migration notes**.

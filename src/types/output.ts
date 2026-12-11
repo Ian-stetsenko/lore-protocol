@@ -1,10 +1,17 @@
 import type { LoreAtom, SupersessionStatus, TrailerKey } from './domain.js';
 import type { QueryResult } from './query.js';
 
+/**
+ * How much of each atom a query result shows. `compact` drops the commit hash,
+ * author, body and changed files, keeping the intent and trailers.
+ */
+export type OutputDetail = 'full' | 'compact';
+
 export interface FormattableQueryResult {
   readonly result: QueryResult;
   readonly supersessionMap: ReadonlyMap<string, SupersessionStatus>;
   readonly visibleTrailers: readonly TrailerKey[] | 'all';
+  readonly detail: OutputDetail;
 }
 
 export interface FormattableValidationResult {

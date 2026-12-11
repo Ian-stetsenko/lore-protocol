@@ -9,6 +9,7 @@ import type { PathQueryOptions, QueryResult, TargetType } from '../../types/quer
 import type { FormattableQueryResult } from '../../types/output.js';
 import { buildQueryMeta } from './build-query-meta.js';
 import { parsePositiveInt } from './option-parsers.js';
+import { createCompactOption, toOutputDetail } from './output-detail.js';
 import { LoreError } from '../../util/errors.js';
 import { hasAnyTrailer } from '../../util/trailer-presence.js';
 
@@ -28,6 +29,7 @@ export interface PathQueryCommandOptions {
   readonly limit?: number;
   readonly maxCommits?: number;
   readonly since?: string;
+  readonly compact?: boolean;
 }
 
 /**
@@ -126,6 +128,7 @@ export async function executePathQuery(
     result,
     supersessionMap,
     visibleTrailers,
+    detail: toOutputDetail(options.compact),
   };
 
   // Step 6: Format and output
@@ -157,5 +160,6 @@ export function addPathQueryOptions(cmd: Command): Command {
     .option('--author <email>', 'Filter by commit author')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
     .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
-    .option('--since <date>', 'Only consider commits after this date');
+    .option('--since <date>', 'Only consider commits after this date')
+    .addOption(createCompactOption());
 }

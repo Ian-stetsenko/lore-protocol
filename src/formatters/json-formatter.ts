@@ -8,11 +8,23 @@ import type {
 } from '../types/output.js';
 import type { LoreTrailers } from '../types/domain.js';
 
+/** Result fields that `--compact` leaves out (omitted, never null). */
+const COMPACT_OMITTED_FIELDS: ReadonlySet<string> = new Set([
+  'commit',
+  'author',
+  'body',
+  'files_changed',
+]);
+
+/** Pretty-print indent for full output; compact output is a single line. */
+const FULL_DETAIL_INDENT = 2;
+
 export class JsonFormatter implements IOutputFormatter {
   formatQueryResult(data: FormattableQueryResult): string {
-    const { result, supersessionMap, visibleTrailers } = data;
+    const { result, supersessionMap, visibleTrailers, detail } = data;
+    const isCompact = detail === 'compact';
 
-    const results = result.atoms.map((atom) => {
+    const fullResults = result.atoms.map((atom) => {
       const supersession = supersessionMap.get(atom.loreId);
       return {
         lore_id: atom.loreId,
@@ -27,6 +39,7 @@ export class JsonFormatter implements IOutputFormatter {
         superseded_by: supersession?.supersededBy ?? null,
       };
     });
+    const results = isCompact ? fullResults.map(omitCompactFields) : fullResults;
 
     return JSON.stringify(
       {
@@ -39,11 +52,12 @@ export class JsonFormatter implements IOutputFormatter {
           filtered_atoms: result.meta.filteredAtoms,
           oldest: result.meta.oldest?.toISOString() ?? null,
           newest: result.meta.newest?.toISOString() ?? null,
+          ...(isCompact ? { compact: true } : {}),
         },
         results,
       },
       null,
-      2,
+      isCompact ? undefined : FULL_DETAIL_INDENT,
     );
   }
 
@@ -242,4 +256,11 @@ export class JsonFormatter implements IOutputFormatter {
 
     return result;
   }
+}
+
+/** Copy of a serialized result without the fields `--compact` leaves out. */
+function omitCompactFields(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([field]) => !COMPACT_OMITTED_FIELDS.has(field)),
+  );
 }

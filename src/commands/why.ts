@@ -8,6 +8,12 @@ import type { LoreAtom, SupersessionStatus } from '../types/domain.js';
 import type { QueryResult, QueryMeta } from '../types/query.js';
 import type { FormattableQueryResult } from '../types/output.js';
 import { LoreError } from '../util/errors.js';
+import { mergeOptions } from './helpers/merge-options.js';
+import { createCompactOption, toOutputDetail } from './helpers/output-detail.js';
+
+interface WhyCommandOptions {
+  readonly compact?: boolean;
+}
 
 /**
  * Register the `lore why <target>` command.
@@ -31,7 +37,9 @@ export function registerWhyCommand(
   program
     .command('why <target>')
     .description('Decision context for a specific line or line range')
-    .action(async (target: string) => {
+    .addOption(createCompactOption())
+    .action(async (target: string, _options: WhyCommandOptions, command: Command) => {
+      const options = mergeOptions<WhyCommandOptions>(command);
       const { atomRepository, supersessionResolver, gitClient, pathResolver, getFormatter } = deps;
 
       const parsedTarget = pathResolver.parseTarget(target);
@@ -114,6 +122,7 @@ export function registerWhyCommand(
         result,
         supersessionMap,
         visibleTrailers: 'all',
+        detail: toOutputDetail(options.compact),
       };
 
       const formatter = getFormatter();

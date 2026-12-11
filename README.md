@@ -217,6 +217,12 @@ lore context src/services/auth.ts --json
 
 All commands support both formats. Use `--json` for programmatic consumption.
 
+**Compact** -- the query-result commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `why`, `search`, `log`) take `--compact`. It leaves out `commit`, `author`, `body` and `files_changed` from each JSON result, prints the JSON on one line and adds `"compact": true` to `meta`. Text output shows each atom's intent instead of its body.
+
+```sh
+lore constraints src/services/auth.ts --compact --json
+```
+
 ## For AI Agents
 
 Lore is designed with AI coding agents as first-class consumers. Before modifying code, an agent should query:

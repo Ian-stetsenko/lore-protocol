@@ -37,7 +37,7 @@ export interface FormattableStalenessResult {
   readonly atoms: readonly StaleAtomReport[];
 }
 
-import type { StaleSignal } from '../util/constants.js';
+import type { ReferenceTrailerKey, StaleSignal } from '../util/constants.js';
 
 export interface StaleReason {
   readonly signal: StaleSignal;
@@ -57,7 +57,7 @@ export interface FormattableTraceResult {
 export interface TraceEdge {
   readonly from: string;
   readonly to: string;
-  readonly relationship: 'Related' | 'Supersedes' | 'Depends-on';
+  readonly relationship: ReferenceTrailerKey;
   readonly targetAtom: LoreAtom | null;
 }
 

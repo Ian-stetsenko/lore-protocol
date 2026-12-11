@@ -466,3 +466,34 @@ describe('TextFormatter', () => {
     });
   });
 });
+
+describe('TextFormatter query detail', () => {
+  const formatter = new TextFormatter({ color: false });
+  const atom = makeAtom({ intent: 'fix(auth): reject expired tokens', body: 'Long body text.' });
+  const queryResult = (detail: FormattableQueryResult['detail']): FormattableQueryResult => ({
+    result: {
+      command: 'context',
+      target: 'src/auth.ts',
+      targetType: 'file',
+      atoms: [atom],
+      meta: { totalAtoms: 1, filteredAtoms: 1, oldest: atom.date, newest: atom.date },
+    },
+    supersessionMap: new Map(),
+    visibleTrailers: 'all',
+    detail,
+  });
+
+  it('compact prints the intent instead of the body', () => {
+    const output = formatter.formatQueryResult(queryResult('compact'));
+
+    expect(output).toContain('fix(auth): reject expired tokens');
+    expect(output).not.toContain('Long body text.');
+  });
+
+  it('full prints the body', () => {
+    const output = formatter.formatQueryResult(queryResult('full'));
+
+    expect(output).toContain('Long body text.');
+    expect(output).not.toContain('fix(auth): reject expired tokens');
+  });
+});

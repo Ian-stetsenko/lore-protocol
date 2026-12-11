@@ -6,7 +6,7 @@ import {
   parsePositiveInt,
   trailerKeyListParser,
 } from '../../../../src/commands/helpers/option-parsers.js';
-import { SELECTABLE_TRAILER_KEYS } from '../../../../src/util/constants.js';
+import { REFERENCE_TRAILER_KEYS, SELECTABLE_TRAILER_KEYS } from '../../../../src/util/constants.js';
 
 describe('parsePositiveInt', () => {
   it.each([
@@ -94,6 +94,24 @@ describe('trailerKeyListParser', () => {
   ])('should reject "%s" naming the entry and the allowed keys', (value, entry) => {
     expect(() => parseTrailerKeys(value)).toThrow(
       `Expected trailer keys from constraint, rejected, confidence, scope-risk, reversibility, directive, tested, not-tested, supersedes, depends-on, related, got "${entry}"`,
+    );
+  });
+});
+
+describe('trailerKeyListParser restricted to reference trailers', () => {
+  const parseRelationships = trailerKeyListParser(REFERENCE_TRAILER_KEYS);
+
+  it('should accept the three relationships in any spelling', () => {
+    expect(parseRelationships('supersedes,Depends_On,RELATED')).toEqual([
+      'Supersedes',
+      'Depends-on',
+      'Related',
+    ]);
+  });
+
+  it.each(['constraint', 'directive'])('should reject the non-reference key "%s"', (value) => {
+    expect(() => parseRelationships(value)).toThrow(
+      `Expected trailer keys from supersedes, depends-on, related, got "${value}"`,
     );
   });
 });

@@ -12,6 +12,7 @@ import type { HookStatus, IHookInstaller } from '../../../src/interfaces/hook-in
 import type { LoreAtom, LoreId } from '../../../src/types/domain.js';
 import { CustomTrailerCollection } from '../../../src/types/custom-trailer-collection.js';
 import { JsonFormatter } from '../../../src/formatters/json-formatter.js';
+import { GitError } from '../../../src/util/errors.js';
 import { TextFormatter } from '../../../src/formatters/text-formatter.js';
 import type { IOutputFormatter } from '../../../src/interfaces/output-formatter.js';
 
@@ -610,5 +611,95 @@ describe('doctor command — superseded dependency check resolves supersession c
         (reason) => reason.signal === STALE_SIGNAL.ORPHANED_DEP,
       ),
     ).toBe(true);
+  });
+});
+
+describe('doctor commit-msg hook check', () => {
+  let originalExitCode: string | number | undefined;
+
+  beforeEach(() => {
+    originalExitCode = process.exitCode;
+  });
+
+  afterEach(() => {
+    process.exitCode = originalExitCode;
+  });
+
+  function createHookInstaller(status: HookStatus): IHookInstaller {
+    return { install: vi.fn(), uninstall: vi.fn(), inspect: vi.fn(async () => status) };
+  }
+
+  function createGitClient(getRepoRoot: () => Promise<string>): IGitClient {
+    return { getRepoRoot: vi.fn(getRepoRoot) } as unknown as IGitClient;
+  }
+
+  async function runHookCheck(hookInstaller: IHookInstaller, gitClient: IGitClient) {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const program = new Command();
+      registerDoctorCommand(program, {
+        atomRepository: { findAll: vi.fn(async () => []), getLoreIdIndex: vi.fn(async () => new Map()) } as unknown as AtomRepository,
+        configLoader: createMockConfigLoader(),
+        getFormatter: () => new JsonFormatter(),
+        supersessionResolver: new SupersessionResolver(),
+        hookInstaller,
+        gitClient,
+      });
+      await program.parseAsync(['node', 'lore', 'doctor']);
+      const output = log.mock.calls.map((args) => args.join(' ')).join('\n');
+      return parseChecks(output).find((check) => check.name === 'Commit-msg hook');
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it('inspects the hook at the repository root', async () => {
+    const hookInstaller = createHookInstaller('current');
+
+    await runHookCheck(hookInstaller, createGitClient(async () => '/repo'));
+
+    expect(hookInstaller.inspect).toHaveBeenCalledWith('/repo');
+  });
+
+  it.each([
+    ['current', 'ok', 'commit-msg hook is up to date'],
+    ['stale', 'warning', 'commit-msg hook is out of date; run `lore hooks install`'],
+    ['absent', 'info', 'No commit-msg hook installed; run `lore hooks install` to validate every commit'],
+    ['foreign', 'info', 'commit-msg hook is not managed by Lore'],
+  ] as const)('maps a %s hook to %s', async (hookStatus, status, message) => {
+    const check = await runHookCheck(createHookInstaller(hookStatus), createGitClient(async () => '/repo'));
+
+    expect(check).toEqual({ name: 'Commit-msg hook', status, message, details: [] });
+  });
+
+  it('keeps exit code 0 for a stale hook (warnings never fail doctor)', async () => {
+    await runHookCheck(createHookInstaller('stale'), createGitClient(async () => '/repo'));
+
+    expect(process.exitCode).toBe(originalExitCode);
+  });
+
+  it('skips with info outside a git repository', async () => {
+    const hookInstaller = createHookInstaller('current');
+    const gitClient = createGitClient(async () => {
+      throw new GitError('git rev-parse failed: not a git repository');
+    });
+
+    const check = await runHookCheck(hookInstaller, gitClient);
+
+    expect(check).toEqual({
+      name: 'Commit-msg hook',
+      status: 'info',
+      message: 'hook check skipped: repository root unavailable',
+      details: [],
+    });
+    expect(hookInstaller.inspect).not.toHaveBeenCalled();
+  });
+
+  it('propagates errors that are not git failures', async () => {
+    const gitClient = createGitClient(async () => {
+      throw new TypeError('unexpected');
+    });
+
+    await expect(runHookCheck(createHookInstaller('current'), gitClient)).rejects.toThrow('unexpected');
   });
 });

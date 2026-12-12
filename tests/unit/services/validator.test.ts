@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Validator } from '../../../src/services/validator.js';
+import { TrailerParser } from '../../../src/services/trailer-parser.js';
 import type { LoreConfig } from '../../../src/types/config.js';
 import type { RawCommit } from '../../../src/interfaces/git-client.js';
 import type { LoreTrailers, InvalidEnumValue } from '../../../src/types/domain.js';
@@ -355,6 +356,92 @@ describe('Validator', () => {
 
       const lineIssue = results[0].issues.find((i) => i.rule === 'message-length');
       expect(lineIssue).toBeUndefined();
+    });
+
+    it('should not double-count trailers when body already includes them (git %b format)', async () => {
+      const realParser = new TrailerParser();
+      const realValidator = new Validator(realParser, mockAtomRepo as any, config);
+      const trailerLines = [
+        'Lore-id: a1b2c3d4',
+        ...Array.from({ length: 5 }, (_, i) => `Constraint: c${i + 1}`),
+        ...Array.from({ length: 5 }, (_, i) => `Rejected: r${i + 1} | reason`),
+        'Confidence: high',
+        'Scope-risk: narrow',
+        'Reversibility: clean',
+      ];
+      const trailers = trailerLines.join('\n');
+      // 1 subject + 1 blank + 33 body lines + 1 blank + 14 trailer lines = 50 lines exact
+      const narrativeAt50 = Array.from({ length: 33 }, (_, i) => `Body ${i + 1}`).join('\n');
+      const atLimit = makeCommit({
+        body: `${narrativeAt50}\n\n${trailers}`,
+        trailers,
+      });
+      const atLimitResults = await realValidator.validate([atLimit]);
+      expect(atLimitResults[0].issues.find((i) => i.rule === 'message-length')).toBeUndefined();
+
+      // 1 subject + 1 blank + 34 body lines + 1 blank + 14 trailer lines = 51 lines
+      const narrativeAt51 = Array.from({ length: 34 }, (_, i) => `Body ${i + 1}`).join('\n');
+      const overLimit = makeCommit({
+        body: `${narrativeAt51}\n\n${trailers}`,
+        trailers,
+      });
+      const overLimitResults = await realValidator.validate([overLimit]);
+      const lineIssue = overLimitResults[0].issues.find((i) => i.rule === 'message-length');
+      expect(lineIssue).toBeDefined();
+      expect(lineIssue!.message).toBe('Message exceeds 50 lines (got 51)');
+    });
+
+    it('should count a trailers-only body once (no narrative paragraphs)', async () => {
+      const realParser = new TrailerParser();
+      const tightConfig: LoreConfig = {
+        ...DEFAULT_CONFIG,
+        validation: { ...DEFAULT_CONFIG.validation, maxMessageLines: 16 },
+      };
+      const realValidator = new Validator(realParser, mockAtomRepo as any, tightConfig);
+      const trailers = [
+        'Lore-id: a1b2c3d4',
+        ...Array.from({ length: 13 }, (_, i) => `Tested: check ${i + 1}`),
+      ].join('\n');
+      // 1 subject + 1 blank + 14 trailer lines = 16 lines exact
+      const commit = makeCommit({ body: trailers, trailers });
+      const results = await realValidator.validate([commit]);
+      expect(results[0].issues.find((i) => i.rule === 'message-length')).toBeUndefined();
+    });
+
+    it('should count physical lines when body contains a folded multi-line trailer', async () => {
+      const realParser = new TrailerParser();
+      const tightConfig: LoreConfig = {
+        ...DEFAULT_CONFIG,
+        validation: { ...DEFAULT_CONFIG.validation, maxMessageLines: 6 },
+      };
+      const realValidator = new Validator(realParser, mockAtomRepo as any, tightConfig);
+      // 1 subject + 1 blank + 1 body + 1 blank + 3 physical trailer lines = 7 lines
+      const commit = makeCommit({
+        body: 'Summary.\n\nLore-id: a1b2c3d4\nConstraint: first part\n  second part',
+        trailers: 'Lore-id: a1b2c3d4\nConstraint: first part second part',
+      });
+      const results = await realValidator.validate([commit]);
+      const lineIssue = results[0].issues.find((i) => i.rule === 'message-length');
+      expect(lineIssue).toBeDefined();
+      expect(lineIssue!.message).toBe('Message exceeds 6 lines (got 7)');
+    });
+
+    it('should still count separate trailers when narrative body happens to end with Key: Value text', async () => {
+      const realParser = new TrailerParser();
+      const tightConfig: LoreConfig = {
+        ...DEFAULT_CONFIG,
+        validation: { ...DEFAULT_CONFIG.validation, maxMessageLines: 5 },
+      };
+      const realValidator = new Validator(realParser, mockAtomRepo as any, tightConfig);
+      // 1 subject + 1 blank + 2 body lines + 1 blank + 1 trailer = 6 lines
+      const commit = makeCommit({
+        body: 'Summary.\nNote: unrelated key-value line',
+        trailers: 'Lore-id: a1b2c3d4',
+      });
+      const results = await realValidator.validate([commit]);
+      const lineIssue = results[0].issues.find((i) => i.rule === 'message-length');
+      expect(lineIssue).toBeDefined();
+      expect(lineIssue!.message).toBe('Message exceeds 5 lines (got 6)');
     });
   });
 

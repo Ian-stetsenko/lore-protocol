@@ -68,6 +68,20 @@ export class CommitBuilder {
   }
 
   validate(input: CommitInput): ValidationIssue[] {
+    const issues = this.collectIssues(input);
+    // `[validation] strict = true` makes every warning blocking, matching the
+    // commit-msg hook (`lore validate --commit-msg-file` reads the same
+    // switch), so a commit the hook would reject fails here, before
+    // `git commit` runs or a Lore-id is minted (#112).
+    if (!this.config.validation.strict) {
+      return issues;
+    }
+    return issues.map((issue): ValidationIssue =>
+      issue.severity === 'warning' ? { ...issue, severity: 'error' } : issue,
+    );
+  }
+
+  private collectIssues(input: CommitInput): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
 
     // 1. Intent length

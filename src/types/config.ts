@@ -25,7 +25,6 @@ export interface LoreConfig {
     readonly updateCheck: boolean;
   };
   readonly hooks: {
-    readonly enforce: boolean;
     readonly allowFixup: boolean;
     readonly skipAuthors: readonly string[];
     readonly skipPatterns: readonly string[];
@@ -40,5 +39,5 @@ export const DEFAULT_CONFIG: LoreConfig = {
   output: { defaultFormat: 'text' },
   follow: { maxDepth: 3 },
   cli: { updateCheck: true },
-  hooks: { enforce: true, allowFixup: true, skipAuthors: [], skipPatterns: ['^Merge '] },
+  hooks: { allowFixup: true, skipAuthors: [], skipPatterns: ['^Merge '] },
 };

@@ -19,16 +19,11 @@ describe('HookScriptGenerator', () => {
     expect(script).toContain('COMMIT_MSG=$(cat "$COMMIT_MSG_FILE")');
   });
 
-  it('validates via --commit-msg-file with --strict when enforce is true', () => {
-    const script = generator.generateCommitMsgHook({ ...DEFAULT_CONFIG.hooks, enforce: true });
+  it('validates via --commit-msg-file without --strict: validate reads [validation] strict itself (#112)', () => {
+    const script = generator.generateCommitMsgHook(DEFAULT_CONFIG.hooks);
 
-    expect(script).toContain('lore validate --commit-msg-file "$COMMIT_MSG_FILE" --strict');
-  });
-
-  it('validates via --commit-msg-file without --strict when enforce is false', () => {
-    const script = generator.generateCommitMsgHook({ ...DEFAULT_CONFIG.hooks, enforce: false });
-
-    expect(script).toContain('lore validate --commit-msg-file "$COMMIT_MSG_FILE"');
+    expect(script).toMatch(/^ {2}lore validate --commit-msg-file "\$COMMIT_MSG_FILE"$/m);
+    expect(script).toMatch(/^ {2}npx --yes lore-protocol validate --commit-msg-file "\$COMMIT_MSG_FILE"$/m);
     expect(script).not.toContain('--strict');
   });
 

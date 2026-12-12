@@ -415,13 +415,13 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/commit.ts`
 - **Contains**: `registerCommitCommand()` function plus input-parsing and interactive-collection helpers.
 - **Single Responsibility**: Creates Lore-enriched commits. Supports four input modes: stdin JSON (default), file JSON, CLI flags, and interactive prompts.
-- **Warnings**: validation warnings never block the commit. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
+- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
 - **Dependencies**: `CommitBuilder`, `IGitClient`, `IOutputFormatter`, `IPrompt`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/validate.ts`
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
-- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
+- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
 - **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
@@ -912,7 +912,7 @@ custom = []                    # Array of custom trailer key names to recognize
                                # e.g., ["Team", "Ticket"]
 
 [validation]
-strict = false                 # When true, missing required trailers are errors (not warnings)
+strict = false                 # When true, every warning is an error in lore commit and the commit-msg hook
 max_message_lines = 50         # Maximum total lines in a commit message
 intent_max_length = 72         # Maximum character length of the intent (subject) line
 

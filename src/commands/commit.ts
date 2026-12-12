@@ -212,7 +212,9 @@ export function registerCommitCommand(
         throw new ValidationError('Commit input validation failed', allIssues);
       }
 
-      // Warnings never block the commit, but they must reach the user:
+      // Warnings left at this point never block the commit (under
+      // `[validation] strict = true` CommitBuilder has already made them
+      // errors), but they must reach the user:
       // text mode prints them on stderr, structured formats carry them in
       // the success payload below.
       const warnings = allIssues.filter((issue) => issue.severity === 'warning');

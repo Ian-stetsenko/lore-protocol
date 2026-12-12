@@ -341,6 +341,34 @@ describe('CommitBuilder', () => {
       expect(requiredIssues[0].severity).toBe('error');
     });
 
+    it('upgrades every warning to an error in strict mode, as the commit-msg hook does (#112)', () => {
+      const strictBuilder = new CommitBuilder(mockParser as any, mockIdGen as any, {
+        ...DEFAULT_CONFIG,
+        validation: { ...DEFAULT_CONFIG.validation, strict: true },
+      });
+
+      const issues = strictBuilder.validate({
+        intent: 'x'.repeat(DEFAULT_CONFIG.validation.intentMaxLength + 1),
+        body: Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join('\n'),
+        trailers: { Constraint: ['a', 'b', 'c', 'd', 'e', 'f'] },
+      });
+
+      const rules = issues.map((i) => i.rule);
+      expect(rules).toEqual(expect.arrayContaining(['intent-length', 'message-length', 'trailer-count']));
+      expect(issues.every((i) => i.severity === 'error')).toBe(true);
+    });
+
+    it('keeps length and count issues as warnings when strict is off', () => {
+      const issues = builder.validate({
+        intent: 'x'.repeat(DEFAULT_CONFIG.validation.intentMaxLength + 1),
+        trailers: { Constraint: ['a', 'b', 'c', 'd', 'e', 'f'] },
+      });
+
+      expect(issues.map((i) => [i.rule, i.severity])).toEqual(
+        expect.arrayContaining([['intent-length', 'warning'], ['trailer-count', 'warning']]),
+      );
+    });
+
     it('should warn when message exceeds max lines', () => {
       const longBody = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join('\n');
       const input: CommitInput = {

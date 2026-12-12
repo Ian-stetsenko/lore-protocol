@@ -190,6 +190,7 @@ async function main(): Promise<void> {
     gitClient,
     trailerParser,
     getFormatter,
+    configStrict: config.validation.strict,
   });
 
   registerSquashCommand(program, {

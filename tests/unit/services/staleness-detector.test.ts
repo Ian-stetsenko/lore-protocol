@@ -616,11 +616,32 @@ describe('StalenessDetector', () => {
         expect(result[0].reasons.map((r) => r.signal)).toEqual(['low-confidence']);
       });
 
-      it('should handle countCommitsSinceBatch errors gracefully', async () => {
+      it('should fall back to per-file countCommitsSince when the batch fails', async () => {
         const batchMock = vi.fn(async () => {
           throw new Error('git log failed');
         });
         gitClient = createMockGitClient({ countCommitsSinceBatch: batchMock });
+        vi.mocked(gitClient.countCommitsSince).mockResolvedValue(25);
+        detector = new StalenessDetector(gitClient, config);
+
+        const atom = makeAtom({
+          date: new Date(),
+          filesChanged: ['src/a.ts'],
+        });
+
+        const result = await detector.analyze([atom], makeSupersessionMap([]));
+
+        expect(gitClient.countCommitsSince).toHaveBeenCalledWith('src/a.ts', atom.commitHash);
+        expect(result).toHaveLength(1);
+        expect(result[0].reasons[0].description).toContain('src/a.ts has 25 commits');
+      });
+
+      it('should report no drift when both the batch and the per-file counts fail', async () => {
+        const batchMock = vi.fn(async () => {
+          throw new Error('git log failed');
+        });
+        gitClient = createMockGitClient({ countCommitsSinceBatch: batchMock });
+        vi.mocked(gitClient.countCommitsSince).mockRejectedValue(new Error('file not found'));
         detector = new StalenessDetector(gitClient, config);
 
         const atom = makeAtom({

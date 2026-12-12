@@ -75,7 +75,8 @@ export class StalenessDetector {
         try {
           batchDriftCounts = await this.gitClient.countCommitsSinceBatch(queries);
         } catch {
-          batchDriftCounts = new Map();
+          // Fall back to per-file counts rather than silently dropping drift
+          batchDriftCounts = null;
         }
       } else {
         batchDriftCounts = new Map();

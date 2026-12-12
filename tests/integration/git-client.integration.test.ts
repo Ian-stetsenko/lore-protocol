@@ -279,3 +279,62 @@ describe('GitClient.countCommitsSinceBatch', () => {
     expect(counts.size).toBe(0);
   });
 });
+
+describe('GitClient.countCommitsSinceBatch on merged history', () => {
+  let mergeRoot: string;
+  const ids: Record<string, string> = {};
+
+  function mgit(...args: string[]): string {
+    return execFileSync('git', args, { cwd: mergeRoot, env, encoding: 'utf-8' });
+  }
+
+  function mcommit(file: string, content: string, message: string): string {
+    writeFileSync(join(mergeRoot, file), content);
+    mgit('add', '-A');
+    mgit('commit', '-q', '-m', message);
+    return mgit('rev-parse', 'HEAD').trim();
+  }
+
+  beforeAll(() => {
+    mergeRoot = mkdtempSync(join(tmpdir(), 'lore-git-merge-'));
+    mgit('init', '-q', '-b', 'main');
+    ids.base = mcommit('shared.ts', 'base\n', 'chore: base');
+    mcommit('other.ts', 'x\n', 'chore: unrelated');
+
+    mgit('checkout', '-q', '-b', 'side');
+    ids.side1 = mcommit('shared.ts', 'side\n', 'feat: side change');
+    ids.side2 = mcommit('side-only.ts', 's\n', 'feat: side-only file');
+
+    mgit('checkout', '-q', 'main');
+    ids.main1 = mcommit('shared.ts', 'main\n', 'feat: main change');
+    // Conflicting merge, resolved by hand: the resolution touches shared.ts
+    try {
+      mgit('merge', '-q', '--no-edit', 'side');
+    } catch {
+      writeFileSync(join(mergeRoot, 'shared.ts'), 'resolved\n');
+      mgit('add', '-A');
+      mgit('commit', '-q', '--no-edit');
+    }
+    ids.after = mcommit('shared.ts', 'after\n', 'feat: after merge');
+  });
+
+  afterAll(() => {
+    rmSync(mergeRoot, { recursive: true, force: true });
+  });
+
+  it('matches countCommitsSince for every (commit, path) pair across both branches', async () => {
+    const client = new GitClient(mergeRoot);
+    const paths = ['shared.ts', 'other.ts', 'side-only.ts'];
+    const queries = Object.values(ids).flatMap((sinceCommitHash) =>
+      paths.map((path) => ({ path, sinceCommitHash })),
+    );
+
+    const batch = await client.countCommitsSinceBatch(queries);
+
+    for (const query of queries) {
+      const expected = await client.countCommitsSince(query.path, query.sinceCommitHash);
+      expect({ ...query, count: batch.get(driftQueryKey(query.sinceCommitHash, query.path)) })
+        .toEqual({ ...query, count: expected });
+    }
+  });
+});

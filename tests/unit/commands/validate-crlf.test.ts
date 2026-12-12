@@ -66,6 +66,7 @@ describe('lore validate --commit-msg-file with CRLF line endings', () => {
       gitClient: {} as IGitClient,
       trailerParser,
       getFormatter: () => new JsonFormatter(),
+      configStrict: false,
     });
 
     const output: string[] = [];

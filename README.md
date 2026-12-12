@@ -168,7 +168,7 @@ required = []          # Trailers every commit must include, e.g. ["Constraint",
 custom = []            # Additional trailer keys beyond the standard set
 
 [validation]
-strict = false         # Treat warnings as errors in lore validate
+strict = false         # Make warnings block: lore commit and the commit-msg hook
 max_message_lines = 50
 intent_max_length = 72
 
@@ -184,7 +184,14 @@ max_depth = 3          # Max depth for reference traversal (trace, depends-on ch
 
 [cli]
 update_check = true    # Set to false to disable update notifications
+
+[hooks]
+allow_fixup = true     # Skip fixup!/squash! commits in the commit-msg hook
+skip_authors = []
+skip_patterns = ["^Merge "]
 ```
+
+The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
 
 ## Environment Variables
 

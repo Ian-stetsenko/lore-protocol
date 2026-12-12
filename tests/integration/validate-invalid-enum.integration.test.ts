@@ -77,6 +77,7 @@ describe('lore validate invalid-enum (real git integration)', () => {
       gitClient,
       trailerParser,
       getFormatter,
+      configStrict: false,
     });
     registerLogCommand(program, {
       atomRepository,

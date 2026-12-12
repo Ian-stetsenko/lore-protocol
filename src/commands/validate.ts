@@ -31,8 +31,10 @@ interface ValidateCommandOptions {
  * - Range modes (positional range, `--from`, `--last`, default): 1 on errors,
  *   2 on warnings only, 0 when clean.
  * - Hook mode (`--commit-msg-file`): 1 on errors, 0 otherwise. Warnings are
- *   advisory so they never block a commit; pass `--strict` to upgrade them
- *   to errors (which `[hooks] enforce = true` does).
+ *   advisory so they never block a commit, unless `--strict` is passed or
+ *   `[validation] strict = true` is configured. Reading the config here keeps
+ *   the hook in step with `lore commit`, which blocks on warnings under the
+ *   same switch (#112).
  */
 export function registerValidateCommand(
   program: Command,
@@ -41,6 +43,8 @@ export function registerValidateCommand(
     gitClient: IGitClient;
     trailerParser: TrailerParser;
     getFormatter: () => IOutputFormatter;
+    /** `[validation] strict`: in hook mode, acts as if `--strict` were passed. */
+    configStrict: boolean;
   },
 ): void {
   program
@@ -100,8 +104,9 @@ export function registerValidateCommand(
       // Validate all commits
       let results: readonly CommitValidationResult[] = await validator.validate(rawCommits);
 
-      // In strict mode, upgrade each warning issue to an error
-      if (options.strict) {
+      // In strict mode, upgrade each warning issue to an error. Hook mode also
+      // honours `[validation] strict`, so the hook agrees with `lore commit`.
+      if (options.strict || (isHookMode && deps.configStrict)) {
         results = results.map((result): CommitValidationResult => {
           const upgradedIssues: readonly ValidationIssue[] = result.issues.map(
             (issue): ValidationIssue =>

@@ -1,9 +1,28 @@
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { IGitClient, RawCommit, BlameLine, CommitResult, CommitOptions, LogOptions } from '../interfaces/git-client.js';
+import type {
+  IGitClient,
+  RawCommit,
+  BlameLine,
+  CommitResult,
+  CommitOptions,
+  LogOptions,
+  DriftQuery,
+} from '../interfaces/git-client.js';
+import { driftQueryKey } from '../interfaces/git-client.js';
 import { GitError } from '../util/errors.js';
 
 const execFile = promisify(execFileCb);
+
+/** Default stdout buffer for git commands. */
+const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
+
+/**
+ * Buffer for the whole-history `--name-only` walk behind countCommitsSinceBatch,
+ * whose output grows with history size (roughly 50 bytes per commit plus one
+ * line per changed file).
+ */
+const HISTORY_WALK_MAX_BUFFER = 256 * 1024 * 1024;
 
 /**
  * Field separator: ASCII Unit Separator (0x1F).
@@ -275,6 +294,138 @@ export class GitClient implements IGitClient {
     return parseInt(stdout.trim(), 10);
   }
 
+  /**
+   * Compute drift counts for many `(sinceCommitHash, path)` pairs in a single
+   * `git log --name-only --no-renames -c` pass over HEAD.
+   *
+   * Replaces O(atoms * files) serial `git rev-list --count` spawns, which take
+   * minutes on Windows and large lore corpora. Paths from `--name-only` are
+   * always repository-relative regardless of cwd (preserving #60). `-c` includes
+   * merge conflict resolutions so counts align with `rev-list -- <path>` on
+   * merged histories (the only residual difference is git's TREESAME side-branch
+   * pruning on reverted merges, acceptable for a drift threshold heuristic).
+   */
+  async countCommitsSinceBatch(
+    queries: readonly DriftQuery[],
+  ): Promise<ReadonlyMap<string, number>> {
+    const counts = new Map<string, number>();
+    if (queries.length === 0) {
+      return counts;
+    }
+
+    const wantedPaths = new Set(queries.map((q) => q.path));
+    const stdout = await this.exec([
+      'log',
+      `--format=%x1E%H%x1F%P`,
+      '--name-only',
+      '--no-renames',
+      '-c',
+      'HEAD',
+    ], HISTORY_WALK_MAX_BUFFER);
+
+    const parentsByHash = new Map<string, readonly string[]>();
+    const commitsByFile = new Map<string, string[]>();
+
+    for (const chunk of stdout.split(RECORD_SEP)) {
+      if (!chunk.trim()) continue;
+      const newlineIndex = chunk.indexOf('\n');
+      const header = (newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex)).trim();
+      const [hash, parentsStr] = header.split(FIELD_SEP);
+      if (!hash) continue;
+
+      const parents = (parentsStr ?? '').trim().split(' ').filter(Boolean);
+      parentsByHash.set(hash, parents);
+
+      if (newlineIndex !== -1) {
+        const fileLines = chunk.slice(newlineIndex + 1).split(/\r?\n/);
+        for (const rawLine of fileLines) {
+          const filePath = rawLine.trim();
+          if (!filePath || !wantedPaths.has(filePath)) continue;
+          let list = commitsByFile.get(filePath);
+          if (!list) {
+            list = [];
+            commitsByFile.set(filePath, list);
+          }
+          list.push(hash);
+        }
+      }
+    }
+
+    const resolveFullHash = (inputHash: string): string | null => {
+      if (parentsByHash.has(inputHash)) {
+        return inputHash;
+      }
+      let match: string | null = null;
+      for (const fullHash of parentsByHash.keys()) {
+        if (fullHash.startsWith(inputHash)) {
+          if (match !== null) {
+            return null; // ambiguous prefix
+          }
+          match = fullHash;
+        }
+      }
+      return match;
+    };
+
+    // Index commits so an ancestor walk marks a flat byte array instead of
+    // building a Set of hash strings. Walks are grouped by since-commit and run
+    // one at a time, so memory stays O(history) however many atoms are queried.
+    const indexByHash = new Map<string, number>();
+    for (const hash of parentsByHash.keys()) {
+      indexByHash.set(hash, indexByHash.size);
+    }
+    const parentIndexes: number[][] = [];
+    for (const parents of parentsByHash.values()) {
+      const indexes: number[] = [];
+      for (const parent of parents) {
+        const index = indexByHash.get(parent);
+        if (index !== undefined) indexes.push(index);
+      }
+      parentIndexes.push(indexes);
+    }
+
+    const queriesBySince = new Map<number, DriftQuery[]>();
+    for (const query of queries) {
+      const fullHash = resolveFullHash(query.sinceCommitHash);
+      if (fullHash === null) {
+        continue;
+      }
+      const sinceIndex = indexByHash.get(fullHash)!;
+      let group = queriesBySince.get(sinceIndex);
+      if (!group) {
+        group = [];
+        queriesBySince.set(sinceIndex, group);
+      }
+      group.push(query);
+    }
+
+    const isAncestor = new Uint8Array(indexByHash.size);
+    for (const [sinceIndex, group] of queriesBySince) {
+      isAncestor.fill(0);
+      const stack = [sinceIndex];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (isAncestor[current] === 1) continue;
+        isAncestor[current] = 1;
+        for (const parent of parentIndexes[current]) {
+          if (isAncestor[parent] === 0) stack.push(parent);
+        }
+      }
+
+      for (const query of group) {
+        let count = 0;
+        for (const commitHash of commitsByFile.get(query.path) ?? []) {
+          if (isAncestor[indexByHash.get(commitHash)!] === 0) {
+            count += 1;
+          }
+        }
+        counts.set(driftQueryKey(query.sinceCommitHash, query.path), count);
+      }
+    }
+
+    return counts;
+  }
+
   async resolveRef(ref: string): Promise<string> {
     const stdout = await this.exec(['rev-parse', ref]);
     return stdout.trim();
@@ -424,11 +575,11 @@ export class GitClient implements IGitClient {
    * Execute a git command and return stdout.
    * Throws GitError on non-zero exit or other errors.
    */
-  private async exec(args: readonly string[]): Promise<string> {
+  private async exec(args: readonly string[], maxBuffer: number = DEFAULT_MAX_BUFFER): Promise<string> {
     try {
       const { stdout } = await execFile('git', args as string[], {
         cwd: this.cwd,
-        maxBuffer: 10 * 1024 * 1024, // 10MB buffer for large repos
+        maxBuffer,
         encoding: 'utf-8',
       });
       return stdout;

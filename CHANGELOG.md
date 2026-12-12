@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-12
+
+Supersession across files, a much faster `lore stale`, correct message-length counts, and one switch that decides whether warnings block commits. Behaviour changes worth checking before you upgrade are under **Migration notes**.
+
+### Fixed
+
+- **Cross-file supersessions on path and filter queries**: `context`, `constraints`, `rejected`, `directives`, `tested`, `stale <path>`, `search`, `log <path>` and `why` now resolve supersession against every `HEAD` commit that carries `Supersedes:`. They used to look only at their narrowed set of commits, so an atom superseded by a commit that touched other files (or did not match the `search` filters) was still reported as active. `why` reports real `superseded` / `superseded_by` values instead of always `false`. ([#109](https://github.com/Ian-stetsenko/lore-protocol/pull/109), closes [#105](https://github.com/Ian-stetsenko/lore-protocol/issues/105)) — thanks @TommyC81
+- **Message length counted once**: the `message-length` rule in `lore validate` counted the trailer block twice in range mode, and the subject, separators and trailers twice in hook mode (`--commit-msg-file`). A 37-line message could be reported as 52 or 55 lines. Both modes now count the message's real lines. ([#113](https://github.com/Ian-stetsenko/lore-protocol/pull/113), closes [#111](https://github.com/Ian-stetsenko/lore-protocol/issues/111)) — thanks @TommyC81
+- **`lore commit` and the commit-msg hook agree**: with the default config, `lore commit` let length and trailer-count warnings through, printed a Lore-id and ran `git commit`, and then the hook's hardcoded `--strict` rejected the commit. `[validation] strict` is now the one switch: under `strict = true` every warning is an error in `lore commit` (which fails before `git commit` runs) and in the hook; under `strict = false` the hook blocks only on errors. ([#115](https://github.com/Ian-stetsenko/lore-protocol/pull/115), closes [#112](https://github.com/Ian-stetsenko/lore-protocol/issues/112))
+
+### Changed
+
+- **`lore stale` is much faster**: drift counts come from one `git log` pass instead of one `git rev-list` per atom and file. If that pass fails, it falls back to per-file counts. `--low-confidence` and `--older-than` without `--drift` skip the drift scan entirely. On a 649-commit repository, `lore stale <file>` went from 10 s to 0.4 s, and a full `lore stale` that used to take minutes now takes 0.5 s. ([#110](https://github.com/Ian-stetsenko/lore-protocol/pull/110), closes [#106](https://github.com/Ian-stetsenko/lore-protocol/issues/106)) — thanks @TommyC81
+- **`--max-commits` help** no longer warns that supersession may be incomplete. ([#109](https://github.com/Ian-stetsenko/lore-protocol/pull/109))
+
+### Removed
+
+- **`[hooks] enforce`**: its only effect was adding `--strict` to the hook. Configs that still set it load fine, and the key is ignored. `lore init` no longer writes it. ([#115](https://github.com/Ian-stetsenko/lore-protocol/pull/115))
+
+### Migration notes
+
+- **Rerun `lore hooks install`.** Hooks installed by earlier versions still pass `--strict`, which makes every warning block. The new hook passes no flag; `lore validate --commit-msg-file` reads `[validation] strict` itself.
+- **If you used `enforce = true` to make warnings block commits**, set `[validation] strict = true`. That now also makes `lore commit` reject `intent-length`, `message-length` and `trailer-count` before committing.
+- **Path and filter queries can return fewer atoms**: atoms superseded by commits on other files no longer appear as active. Pass `--all` to include them.
+
 ## [0.8.2] - 2026-11-30
 
 Bug fixes for commit-message hooks, `lore commit` warnings and `--since` / `--until` dates. Behaviour changes worth checking before you upgrade are under **Migration notes**.

@@ -3,7 +3,6 @@ import type { AtomRepository } from '../services/atom-repository.js';
 import type { SupersessionResolver } from '../services/supersession-resolver.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
 import type { PathQueryOptions, QueryResult } from '../types/query.js';
-import type { LoreAtom } from '../types/domain.js';
 import type { FormattableQueryResult } from '../types/output.js';
 import { mergeOptions } from './helpers/merge-options.js';
 import { buildQueryMeta } from './helpers/build-query-meta.js';
@@ -32,13 +31,13 @@ export function registerLogCommand(
     .command('log [paths...]')
     .description('Lore-enriched git log')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan (supersession may be incomplete)', parsePositiveInt)
+    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
     .option('--since <date>', 'Only consider commits after this date')
     .action(async (paths: string[], _options: LogCommandOptions, command: Command) => {
       const options = mergeOptions<LogCommandOptions>(command);
       const { atomRepository, supersessionResolver, getFormatter } = deps;
 
-      let atoms: LoreAtom[];
+      let atomsPromise: ReturnType<AtomRepository['findAll']>;
 
       if (paths.length > 0) {
         // Use git-level path filtering via findByTarget (#24)
@@ -51,7 +50,7 @@ export function registerLogCommand(
           maxCommits: options.maxCommits ?? null,
           since: options.since ?? null,
         };
-        atoms = await atomRepository.findByTarget(['--', ...paths], queryOptions);
+        atomsPromise = atomRepository.findByTarget(['--', ...paths], queryOptions);
       } else {
         const findOptions: { since?: string; maxCommits?: number } = {};
         if (options.since) {
@@ -60,11 +59,19 @@ export function registerLogCommand(
         if (options.maxCommits !== undefined && options.maxCommits > 0) {
           findOptions.maxCommits = options.maxCommits;
         }
-        atoms = await atomRepository.findAll(findOptions);
+        atomsPromise = atomRepository.findAll(findOptions);
       }
 
-      // Build supersession map (show everything, including superseded atoms)
-      const supersessionMap = supersessionResolver.resolve(atoms);
+      // Build supersession map (show everything, including superseded atoms).
+      // Narrowed log queries (paths, --since, --max-commits) supplement with
+      // HEAD-wide superseding atoms so cross-file supersessions stay accurate.
+      // That walk is its own git log, so it runs beside the narrowed query.
+      const narrowed = paths.length > 0 || Boolean(options.since) || options.maxCommits !== undefined;
+      const [atoms, supersedingAtoms] = await Promise.all([
+        atomsPromise,
+        narrowed ? atomRepository.findSupersedingAtoms() : undefined,
+      ]);
+      const supersessionMap = supersessionResolver.resolve(atoms, supersedingAtoms);
       const totalAtoms = atoms.length;
 
       // Apply result limit (--limit) after all filtering

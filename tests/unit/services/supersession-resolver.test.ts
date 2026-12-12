@@ -72,6 +72,19 @@ describe('SupersessionResolver', () => {
       expect(result.get('bbbb2222')!.supersededBy).toBe('aaaa1111');
     });
 
+    it('should apply Supersedes from every copy of a duplicated Lore-id', () => {
+      const atoms = [
+        makeAtom({ loreId: 'aaaa1111' }),
+        makeAtom({ loreId: 'bbbb2222' }),
+        makeAtom({ loreId: 'bbbb2222', supersedes: ['aaaa1111'] }),
+      ];
+
+      const result = resolver.resolve(atoms);
+
+      expect(result.get('aaaa1111')!.superseded).toBe(true);
+      expect(result.get('aaaa1111')!.supersededBy).toBe('bbbb2222');
+    });
+
     it('should handle multiple atoms superseded by one', () => {
       const atoms = [
         makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222', 'cccc3333'] }),
@@ -186,6 +199,42 @@ describe('SupersessionResolver', () => {
       expect(result.get('bbbb2222')!.superseded).toBe(true);
       expect(result.get('cccc3333')!.superseded).toBe(true);
       expect(result.get('dddd4444')!.superseded).toBe(true);
+    });
+
+    it('should resolve direct and transitive supersession from external supersedingAtoms', () => {
+      const targetAtoms = [
+        makeAtom({ loreId: 'cccc3333' }),
+        makeAtom({ loreId: 'eeee5555' }),
+      ];
+      const externalSuperseding = [
+        makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222'] }),
+        makeAtom({ loreId: 'bbbb2222', supersedes: ['cccc3333'] }),
+      ];
+
+      const result = resolver.resolve(targetAtoms, externalSuperseding);
+
+      expect(result.get('cccc3333')).toEqual({ superseded: true, supersededBy: 'bbbb2222' });
+      expect(result.get('eeee5555')).toEqual({ superseded: false, supersededBy: null });
+      // External atoms not in targetAtoms should not pollute statusMap
+      expect(result.has('aaaa1111')).toBe(false);
+      expect(result.has('bbbb2222')).toBe(false);
+    });
+
+    it('should mark cross-file superseded Depends-on targets for staleness checks', () => {
+      const targetAtoms = [
+        makeAtom({ loreId: 'aaaa1111', dependsOn: ['dddd4444'] }),
+      ];
+      const externalSuperseding = [
+        makeAtom({ loreId: 'eeee5555', supersedes: ['dddd4444'] }),
+        makeAtom({ loreId: 'ffff6666', supersedes: ['99990000'] }),
+      ];
+
+      const result = resolver.resolve(targetAtoms, externalSuperseding);
+
+      expect(result.get('aaaa1111')).toEqual({ superseded: false, supersededBy: null });
+      expect(result.get('dddd4444')).toEqual({ superseded: true, supersededBy: 'eeee5555' });
+      // Unrelated superseded ids remain absent
+      expect(result.has('99990000')).toBe(false);
     });
   });
 

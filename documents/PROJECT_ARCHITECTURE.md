@@ -216,7 +216,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Central query engine. Retrieves `LoreAtom` objects from git history by target path, Lore-id, revision range, scope, or globally. Handles follow-link BFS traversal. Lore-id lookups prefer HEAD-reachable matches and consult other refs only on a miss.
 - **Dependencies**: `IGitClient`, `TrailerParser`, `domain.ts`, `query.ts`, `constants.ts`, `errors.ts`, `numeric-date.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `trace`, `squash`, `doctor`), `Validator`, `main.ts`.
-- **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`.
+- **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`, `findSupersedingAtoms()`.
 - **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup, even when a branch or tag has that name: a year-first date that git reads as exactly that day (`isNumericCalendarDate` in `util/numeric-date.ts`: `-`, `/` or `.` separators, a real day in a 1970-2099 year, optional valid `T` time; so CalVer `2024.1.0`, `2026.01.31-rc1`, `2026-02-31` and year-last `01/01/2024` still get the lookup), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
 - **Directive**: Every new query method that accepts `since` / `until` must call `assertDateBounds()` before building git log arguments.
 
@@ -224,7 +224,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `SupersessionResolver` class.
 - **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and resolves transitive supersession chains.
 - **Dependencies**: `domain.ts`, `constants.ts`.
-- **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `stale`), `main.ts`.
+- **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `why`), `main.ts`.
 - **Key methods**: `resolve()`, `filterActive()`.
 
 #### `src/services/staleness-detector.ts`
@@ -389,7 +389,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/why.ts`
 - **Contains**: `registerWhyCommand()` function.
 - **Single Responsibility**: Decision context for a specific line/range. Uses `git blame` to find commits touching those lines, then extracts Lore trailers from each unique blame commit.
-- **Dependencies**: `TrailerParser`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `errors.ts`.
 
 #### `src/commands/search.ts`
 - **Contains**: `registerSearchCommand()` function, `applySearchFilters()`, `atomHasTrailer()`, `atomMatchesText()`, `buildSearchTargetDescription()` helper functions.
@@ -474,9 +474,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 **How**: The pipeline steps are:
 1. Resolve target (path or scope).
-2. Query atoms via `AtomRepository`.
+2. Query atoms via `AtomRepository`. The HEAD-wide superseding-atom walk (`findSupersedingAtoms()`) starts first and runs beside the query.
 3. Follow links if requested.
-4. Compute supersession.
+4. Compute supersession against the query result and the superseding atoms.
 5. Filter superseded atoms.
 6. Format and output.
 
@@ -708,11 +708,13 @@ graph LR
     PQ --> SR[SupersessionResolver]
     PQ --> PR[PathResolver]
 
+    WHY --> AR
+    WHY --> SR
     WHY --> GC[IGitClient]
-    WHY --> TP[TrailerParser]
+    WHY --> PR
     SRCH --> AR
     SRCH --> SR
-    LOG --> AR
+    LOG --> AR & SR
     STL --> AR & SR & SD[StalenessDetector]
     TRC --> AR
     CMT --> CB[CommitBuilder] & GC
@@ -793,6 +795,9 @@ sequenceDiagram
     PQ->>PR: toGitLogArgs(target)
     PR-->>PQ: ["--", "src/auth.ts"]
 
+    PQ->>AR: findSupersedingAtoms() (runs beside findByTarget)
+    AR-->>PQ: superseding LoreAtom[]
+
     PQ->>AR: findByTarget(gitLogArgs, options)
     AR->>GC: log(["--", "src/auth.ts"])
     GC-->>AR: RawCommit[]
@@ -803,7 +808,7 @@ sequenceDiagram
     end
     AR-->>PQ: LoreAtom[]
 
-    PQ->>SR: resolve(atoms)
+    PQ->>SR: resolve(atoms, supersedingAtoms)
     SR-->>PQ: Map‹loreId, SupersessionStatus›
     PQ->>SR: filterActive(atoms, map)
     SR-->>PQ: active LoreAtom[]

@@ -48,13 +48,15 @@ interface Harness {
   capturedResult: { data: unknown };
   findAll: ReturnType<typeof vi.fn>;
   findByTarget: ReturnType<typeof vi.fn>;
+  findSupersedingAtoms: ReturnType<typeof vi.fn>;
   consoleSpy: ReturnType<typeof vi.spyOn>;
 }
 
 function buildHarness(atoms: LoreAtom[], filteredAtoms?: LoreAtom[]): Harness {
   const findAll = vi.fn().mockResolvedValue(atoms);
   const findByTarget = vi.fn().mockResolvedValue(filteredAtoms ?? atoms);
-  const atomRepository = { findAll, findByTarget } as unknown as AtomRepository;
+  const findSupersedingAtoms = vi.fn().mockResolvedValue([]);
+  const atomRepository = { findAll, findByTarget, findSupersedingAtoms } as unknown as AtomRepository;
 
   const supersessionResolver = {
     resolve: vi.fn().mockReturnValue(new Map()),
@@ -87,7 +89,7 @@ function buildHarness(atoms: LoreAtom[], filteredAtoms?: LoreAtom[]): Harness {
     getFormatter: () => formatter,
   });
 
-  return { program, capturedResult, findAll, findByTarget, consoleSpy };
+  return { program, capturedResult, findAll, findByTarget, findSupersedingAtoms, consoleSpy };
 }
 
 describe('registerLogCommand (issue #22 path arguments)', () => {
@@ -193,4 +195,35 @@ describe('registerLogCommand (issue #22 path arguments)', () => {
     expect(data.result.meta.filteredAtoms).toBe(1);
     expect(data.result.atoms).toHaveLength(1);
   });
+
+  it.each([
+    ['a path', ['src/main.ts'], 'findByTarget'],
+    ['--since', ['--since', '2026-01-01'], 'findAll'],
+    ['--max-commits', ['--max-commits', '50'], 'findAll'],
+  ] as const)('starts the superseding-atom walk beside a query narrowed by %s', async (_label, argv, finder) => {
+    let finishQuery = (): void => undefined;
+    const h = buildHarness([]);
+    h[finder].mockReturnValue(
+      new Promise<LoreAtom[]>((resolve) => {
+        finishQuery = () => resolve([]);
+      }),
+    );
+
+    const run = h.program.parseAsync(['node', 'lore', 'log', ...argv]);
+    await vi.waitFor(() => expect(h.findSupersedingAtoms).toHaveBeenCalledTimes(1));
+
+    finishQuery();
+    await run;
+  });
+
+  it.each([[[]], [['--limit', '1']]])(
+    'skips the superseding-atom walk without a narrowing option: %j',
+    async (argv) => {
+      const h = buildHarness([]);
+
+      await h.program.parseAsync(['node', 'lore', 'log', ...argv]);
+
+      expect(h.findSupersedingAtoms).not.toHaveBeenCalled();
+    },
+  );
 });

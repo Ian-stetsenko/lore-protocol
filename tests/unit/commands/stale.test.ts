@@ -25,14 +25,16 @@ function report(signal: string): StaleAtomReport {
 interface Harness {
   readonly program: Command;
   readonly analyze: ReturnType<typeof vi.fn>;
+  readonly findByTarget: ReturnType<typeof vi.fn>;
+  readonly findSupersedingAtoms: ReturnType<typeof vi.fn>;
   readonly formatStalenessResult: ReturnType<typeof vi.fn>;
 }
 
 function buildHarness(reports: readonly StaleAtomReport[] = []): Harness {
-  const atomRepository = {
-    findAll: vi.fn().mockResolvedValue([fakeAtom]),
-    findByTarget: vi.fn().mockResolvedValue([fakeAtom]),
-  } as unknown as AtomRepository;
+  const findAll = vi.fn().mockResolvedValue([fakeAtom]);
+  const findByTarget = vi.fn().mockResolvedValue([fakeAtom]);
+  const findSupersedingAtoms = vi.fn().mockResolvedValue([]);
+  const atomRepository = { findAll, findByTarget, findSupersedingAtoms } as unknown as AtomRepository;
   const supersessionResolver = {
     resolve: vi.fn(() => new Map()),
     filterActive: vi.fn((atoms: readonly LoreAtom[]) => atoms),
@@ -58,7 +60,7 @@ function buildHarness(reports: readonly StaleAtomReport[] = []): Harness {
     getFormatter: () => formatter,
   });
 
-  return { program, analyze, formatStalenessResult };
+  return { program, analyze, findByTarget, findSupersedingAtoms, formatStalenessResult };
 }
 
 async function runStale(harness: Harness, ...argv: string[]): Promise<void> {
@@ -130,5 +132,36 @@ describe('registerStaleCommand threshold flags', () => {
       `Expected a non-negative integer, got "${value}"`,
     );
     expect(harness.analyze).not.toHaveBeenCalled();
+  });
+});
+
+describe('registerStaleCommand superseding-atom walk', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should start the walk beside a target query', async () => {
+    let finishQuery = (): void => undefined;
+    const harness = buildHarness();
+    harness.findByTarget.mockReturnValue(
+      new Promise<LoreAtom[]>((resolve) => {
+        finishQuery = () => resolve([]);
+      }),
+    );
+
+    const run = harness.program.parseAsync(['node', 'lore', 'stale', 'src/']);
+    await vi.waitFor(() => expect(harness.findSupersedingAtoms).toHaveBeenCalledTimes(1));
+
+    expect(harness.findByTarget).toHaveBeenCalledTimes(1);
+    finishQuery();
+    await run;
+  });
+
+  it('should skip the walk without a target', async () => {
+    const harness = buildHarness();
+
+    await runStale(harness);
+
+    expect(harness.findSupersedingAtoms).not.toHaveBeenCalled();
   });
 });

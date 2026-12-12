@@ -43,6 +43,15 @@ const BLAME_HASH_PATTERN = /^([0-9a-f]{40})\s/;
 const LORE_ONLY_ARGS: readonly string[] = ['--extended-regexp', '--grep=^Lore-id:[[:space:]]*[0-9a-f]{8}'];
 
 /**
+ * Git-level pre-filter for the HEAD supersession walk: commits carrying a
+ * `Supersedes:` trailer key. The match stops at the colon because git's
+ * trailer parser also accepts a value folded onto its own line and a space
+ * before the colon; the parser stays authoritative for the value. Combined
+ * with another --grep it needs --all-match (log() adds it).
+ */
+const SUPERSEDES_ONLY_PATTERN = '^Supersedes[[:space:]]*:';
+
+/**
  * Escape regex metacharacters for a POSIX ERE --grep pattern. Escaping any
  * other character is undefined behaviour in POSIX, so only these are escaped.
  */
@@ -81,6 +90,14 @@ export class GitClient implements IGitClient {
         ...effectiveArgs,
       ];
     }
+    if (options?.supersedesOnly) {
+      effectiveArgs = [
+        '--all-match',
+        '--extended-regexp',
+        `--grep=${SUPERSEDES_ONLY_PATTERN}`,
+        ...effectiveArgs,
+      ];
+    }
     const hasLFlag = effectiveArgs.some(arg => arg.startsWith('-L'));
 
     const baseArgs = hasLFlag
@@ -92,6 +109,10 @@ export class GitClient implements IGitClient {
     const commits = hasLFlag
       ? this.parseLFlagOutput(stdout)
       : this.parseLogOutput(stdout);
+
+    if (options?.skipFilesChanged) {
+      return commits;
+    }
 
     return this.withFilesChanged(commits, effectiveArgs, hasLFlag);
   }

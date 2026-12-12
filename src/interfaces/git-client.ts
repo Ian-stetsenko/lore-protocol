@@ -47,6 +47,19 @@ export interface LogOptions {
    * authoritative).
    */
   readonly scope?: string;
+  /**
+   * Pre-filter at the git level to commits carrying a `Supersedes:` trailer line;
+   * `--all-match` ANDs it with `loreOnly` or `scope` when either is also set.
+   * Used to build the HEAD supersession graph without scanning non-superseding
+   * commits.
+   */
+  readonly supersedesOnly?: boolean;
+  /**
+   * Skip the bulk `--name-only` pass when the caller does not need `filesChanged`
+   * (e.g., supersession edge collection). Leaves `filesChanged` empty and avoids
+   * a second git process spawn.
+   */
+  readonly skipFilesChanged?: boolean;
 }
 
 export interface IGitClient {

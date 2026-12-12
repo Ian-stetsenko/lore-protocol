@@ -998,6 +998,52 @@ describe('AtomRepository', () => {
       expect(gitClient.getFilesChanged).not.toHaveBeenCalled();
     });
   });
+
+  describe('findSupersedingAtoms', () => {
+    it('should query git once with loreOnly, supersedesOnly, and skipFilesChanged and filter to atoms carrying Supersedes', async () => {
+      const superseder = makeLoreCommit({
+        hash: 'sup1',
+        loreId: 'aaaa1111',
+        trailerExtras: 'Supersedes: bbbb2222',
+      });
+      const bodyMentionOnly = makeLoreCommit({
+        hash: 'nosup',
+        loreId: 'cccc3333',
+      });
+      vi.mocked(gitClient.log).mockResolvedValue([superseder, bodyMentionOnly]);
+
+      const first = await repo.findSupersedingAtoms();
+      const second = await repo.findSupersedingAtoms();
+
+      expect(first).toHaveLength(1);
+      expect(first[0].loreId).toBe('aaaa1111');
+      expect(second).toBe(first);
+      expect(gitClient.log).toHaveBeenCalledTimes(1);
+      expect(gitClient.log).toHaveBeenCalledWith([], {
+        loreOnly: true,
+        supersedesOnly: true,
+        skipFilesChanged: true,
+      });
+    });
+
+    it('should clear the cache on failure so a subsequent call retries', async () => {
+      vi.mocked(gitClient.log)
+        .mockRejectedValueOnce(new GitError('transient failure'))
+        .mockResolvedValueOnce([
+          makeLoreCommit({
+            hash: 'sup1',
+            loreId: 'aaaa1111',
+            trailerExtras: 'Supersedes: bbbb2222',
+          }),
+        ]);
+
+      await expect(repo.findSupersedingAtoms()).rejects.toThrow('transient failure');
+      const retried = await repo.findSupersedingAtoms();
+
+      expect(retried).toHaveLength(1);
+      expect(gitClient.log).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 describe('AtomRepository lore-only discovery (git-level pre-filter)', () => {

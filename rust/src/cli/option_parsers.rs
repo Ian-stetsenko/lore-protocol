@@ -1,0 +1,185 @@
+//! Option value parsers shared by subcommands (TS
+//! `commands/helpers/option-parsers.ts`).
+//!
+//! Each parser fails with [`InvalidOptionValue`]. TS's coercers threw a plain
+//! `Error` that its top-level handler rendered through the output formatter
+//! (a JSON envelope under `--json`) with exit code 1, not as usage text; the
+//! typed error lets the entry point tell these apart from clap's own usage
+//! errors and do the same.
+
+use std::convert::Infallible;
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::util::duration::parse_duration_ms;
+use crate::util::js_parse_int::{js_parse_int, ParseIntRadix};
+
+/// An option value rejected by one of the parsers in this module. Holds the
+/// complete, user-facing message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidOptionValue(String);
+
+impl fmt::Display for InvalidOptionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InvalidOptionValue {}
+
+/// Digits only: no sign, decimal point, whitespace or trailing characters.
+fn is_digits_only(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A digits-only value as a number. JS `Number()` never overflows, so a value
+/// beyond `usize` saturates instead of failing.
+fn digits_to_usize(value: &str) -> usize {
+    value.parse().unwrap_or(usize::MAX)
+}
+
+/// Parse a CLI value as a strict positive integer; rejects signs, trailing
+/// characters and zero.
+pub fn parse_positive_int(value: &str) -> Result<usize, InvalidOptionValue> {
+    match is_digits_only(value).then(|| digits_to_usize(value)) {
+        Some(n) if n >= 1 => Ok(n),
+        _ => Err(InvalidOptionValue(format!(
+            "Expected a positive integer, got \"{value}\""
+        ))),
+    }
+}
+
+/// Parse a CLI value as a strict non-negative integer (0 allowed); rejects
+/// signs and trailing characters.
+pub fn parse_non_negative_int(value: &str) -> Result<usize, InvalidOptionValue> {
+    if !is_digits_only(value) {
+        return Err(InvalidOptionValue(format!(
+            "Expected a non-negative integer, got \"{value}\""
+        )));
+    }
+    Ok(digits_to_usize(value))
+}
+
+/// Validate a CLI duration such as `30d`, `2w`, `6m` or `1y`; returns the
+/// value unchanged.
+pub fn parse_duration_option(value: &str) -> Result<String, InvalidOptionValue> {
+    match parse_duration_ms(value) {
+        Some(_) => Ok(value.to_owned()),
+        None => Err(InvalidOptionValue(format!(
+            "Expected a duration like 30d, 2w, 6m or 1y, got \"{value}\""
+        ))),
+    }
+}
+
+/// Require a non-empty file path; returns the value unchanged. An empty value
+/// (typically an unset shell variable such as `"$1"`) is an error rather than
+/// "option not given", which would silently change what the command does.
+pub fn parse_file_path(value: &str) -> Result<PathBuf, InvalidOptionValue> {
+    if value.is_empty() {
+        return Err(InvalidOptionValue(
+            "Expected a file path, got an empty value".to_owned(),
+        ));
+    }
+    Ok(PathBuf::from(value))
+}
+
+/// A count parsed the way TS's bare `parseInt` coercer (`validate --last`)
+/// reads its first occurrence, reduced to what the caller uses: the positive
+/// count, or 0 when JS would yield `NaN`, zero or a negative number. Never
+/// fails, like the TS coercer; a huge value saturates. A repeated `--last`
+/// is not mirrored: TS parses it in the previous value's radix.
+pub fn parse_js_int_count(value: &str) -> Result<usize, Infallible> {
+    Ok(js_parse_int(value, ParseIntRadix::Inferred)
+        .filter(|count| *count > 0)
+        .map_or(0, |count| usize::try_from(count).unwrap_or(usize::MAX)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_option_accepts_durations_unchanged() {
+        for good in ["30d", "2w", "6m", "1y", "0d"] {
+            assert_eq!(parse_duration_option(good), Ok(good.to_owned()));
+        }
+    }
+
+    #[test]
+    fn duration_option_rejects_anything_else() {
+        for bad in ["30", "x", "6M", "-1d", "", "\u{663}d"] {
+            assert_eq!(
+                parse_duration_option(bad).unwrap_err().to_string(),
+                format!("Expected a duration like 30d, 2w, 6m or 1y, got \"{bad}\""),
+            );
+        }
+    }
+
+    #[test]
+    fn positive_int_rejects_bad_values() {
+        assert_eq!(parse_positive_int("5"), Ok(5));
+        assert_eq!(parse_positive_int("007"), Ok(7));
+        for bad in ["0", "5abc", "-1", "", " 3", "+3", "1.5"] {
+            assert!(parse_positive_int(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            parse_positive_int("abc").unwrap_err().to_string(),
+            "Expected a positive integer, got \"abc\""
+        );
+    }
+
+    #[test]
+    fn non_negative_int_accepts_zero_and_plain_digits() {
+        assert_eq!(parse_non_negative_int("0"), Ok(0));
+        assert_eq!(parse_non_negative_int("1"), Ok(1));
+        assert_eq!(parse_non_negative_int("10"), Ok(10));
+        assert_eq!(parse_non_negative_int("007"), Ok(7));
+    }
+
+    #[test]
+    fn non_negative_int_rejects_signs_decimals_whitespace_and_trailing_characters() {
+        for bad in ["x", "-1", "1.5", "3abc", " 3", "+3", ""] {
+            assert_eq!(
+                parse_non_negative_int(bad).unwrap_err().to_string(),
+                format!("Expected a non-negative integer, got \"{bad}\""),
+            );
+        }
+    }
+
+    #[test]
+    fn file_path_returns_the_value_unchanged() {
+        for good in [
+            ".git/COMMIT_EDITMSG",
+            "MSG",
+            " ",
+            "C:\\repo\\.git\\COMMIT_EDITMSG",
+        ] {
+            assert_eq!(parse_file_path(good), Ok(PathBuf::from(good)), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn file_path_rejects_an_empty_value() {
+        assert_eq!(
+            parse_file_path("").unwrap_err().to_string(),
+            "Expected a file path, got an empty value"
+        );
+    }
+
+    #[test]
+    fn js_int_count_keeps_positive_parse_int_results_and_zeroes_the_rest() {
+        for (value, expected) in [("4", 4), ("3x", 3), ("0x10", 16), (" +2", 2)] {
+            assert_eq!(parse_js_int_count(value), Ok(expected), "{value:?}");
+        }
+        for value in ["", "abc", "-1", "-0x2", "0", "--strict"] {
+            assert_eq!(parse_js_int_count(value), Ok(0), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn values_beyond_usize_saturate_like_js_numbers() {
+        let huge = "99999999999999999999999";
+        assert_eq!(parse_non_negative_int(huge), Ok(usize::MAX));
+        assert_eq!(parse_positive_int(huge), Ok(usize::MAX));
+    }
+}

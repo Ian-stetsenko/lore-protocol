@@ -182,6 +182,7 @@ export class JsonFormatter implements IOutputFormatter {
         code,
         messages: messages.map((msg) => ({
           severity: msg.severity,
+          rule: msg.rule ?? null,
           field: msg.field ?? null,
           message: msg.message,
         })),

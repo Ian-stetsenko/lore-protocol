@@ -1073,7 +1073,7 @@ classDiagram
 Both `TextFormatter` and `JsonFormatter` implement `formatError(code, messages)`:
 
 - **Text**: `error: <message>` in red, `warning: <message>` in yellow, dim `(exit code N)`.
-- **JSON**: `{ "lore_version": "1.0", "error": true, "code": N, "messages": [...] }`.
+- **JSON**: `{ "lore_version": "1.0", "error": true, "code": N, "messages": [...] }`, each message `{ severity, rule, field, message }`. `rule` is the validation rule id (a `ValidationError` passes its `ValidationIssue`s straight through, #143) and `null` for other errors; `field` is `null` when absent. The text output never shows `rule`.
 
 Advisory warnings on a command that still succeeds use `formatWarnings(messages)` instead, never `formatError(0, ...)`:
 

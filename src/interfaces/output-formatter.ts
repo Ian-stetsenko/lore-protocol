@@ -8,6 +8,8 @@ import type {
 
 export interface ErrorMessage {
   readonly severity: 'error' | 'warning';
+  /** Validation rule id (e.g. `intent-length`) when the message comes from a ValidationIssue. */
+  readonly rule?: string;
   readonly field?: string;
   readonly message: string;
 }

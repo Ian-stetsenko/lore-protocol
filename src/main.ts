@@ -245,11 +245,9 @@ main().catch((error: unknown) => {
     : new TextFormatter({ color: process.stderr.isTTY ?? false });
 
   if (error instanceof ValidationError) {
-    const messages = error.issues.map((issue) => ({
-      severity: issue.severity,
-      message: issue.message,
-    }));
-    const output = formatter.formatError(error.exitCode, messages);
+    // A ValidationIssue is an ErrorMessage with its rule id, so JSON errors
+    // carry `rule` exactly as success warnings and `lore validate` do (#143).
+    const output = formatter.formatError(error.exitCode, error.issues);
     console.error(output);
     process.exitCode = error.exitCode;
     return;

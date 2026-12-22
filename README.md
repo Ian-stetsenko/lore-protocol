@@ -123,7 +123,7 @@ lore search --text "session" --confidence high
 | `lore trace <lore-id>` | Trace decision chain via references (Supersedes, Depends-on, Related; `--only supersedes,depends-on` to skip Related) |
 | `lore validate [range]` | Validate commits for Lore protocol compliance (`--from <ref>`, `--last`, `--strict`) |
 | `lore squash <range>` | Merge Lore atoms from a revision range for squash merges |
-| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity |
+| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity, out-of-date commit-msg hook |
 
 ### Global Options
 

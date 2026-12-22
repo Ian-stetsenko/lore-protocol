@@ -115,4 +115,55 @@ describe('HookInstaller', () => {
       expect(result.notLoreHook).toBe(false);
     });
   });
+  describe('inspect', () => {
+    const generator = new HookScriptGenerator();
+    const currentScript = (): string => generator.generateCommitMsgHook(DEFAULT_CONFIG.hooks);
+
+    it('reports absent when there is no commit-msg hook', async () => {
+      vi.mocked(fs.readFile).mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+
+      await expect(installer.inspect(repoRoot)).resolves.toBe('absent');
+      expect(fs.readFile).toHaveBeenCalledWith(hookPath, 'utf-8');
+    });
+
+    it('reports foreign for a hook without the Lore marker', async () => {
+      vi.mocked(fs.readFile).mockResolvedValue('#!/bin/bash\nsome other hook');
+
+      await expect(installer.inspect(repoRoot)).resolves.toBe('foreign');
+    });
+
+    it('reports current for the exact script the config generates', async () => {
+      vi.mocked(fs.readFile).mockResolvedValue(currentScript());
+
+      await expect(installer.inspect(repoRoot)).resolves.toBe('current');
+    });
+
+    it('reports stale for a Lore hook from another CLI version', async () => {
+      const legacyScript = currentScript().replace(
+        'lore validate --commit-msg-file "$COMMIT_MSG_FILE"',
+        'lore validate --commit-msg-file "$COMMIT_MSG_FILE" --legacy-flag',
+      );
+      vi.mocked(fs.readFile).mockResolvedValue(legacyScript);
+
+      await expect(installer.inspect(repoRoot)).resolves.toBe('stale');
+    });
+
+    it('reports stale when the [hooks] config changed after install', async () => {
+      vi.mocked(fs.readFile).mockResolvedValue(currentScript());
+      const reconfigured = new HookInstaller(generator, { ...DEFAULT_CONFIG.hooks, allowFixup: false });
+
+      await expect(reconfigured.inspect(repoRoot)).resolves.toBe('stale');
+    });
+
+    it('never writes, renames or removes the hook', async () => {
+      vi.mocked(fs.readFile).mockResolvedValue(`#!/bin/bash\n${LORE_MARKER}\nold`);
+
+      await installer.inspect(repoRoot);
+
+      expect(fs.writeFile).not.toHaveBeenCalled();
+      expect(fs.rename).not.toHaveBeenCalled();
+      expect(fs.unlink).not.toHaveBeenCalled();
+      expect(fs.chmod).not.toHaveBeenCalled();
+    });
+  });
 });

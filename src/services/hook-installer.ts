@@ -1,6 +1,12 @@
 import { readFile, writeFile, mkdir, rename, unlink, chmod } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { IHookInstaller, IHookScriptGenerator, HookInstallResult, HookUninstallResult } from '../interfaces/hook-installer.js';
+import { dirname, join } from 'node:path';
+import type {
+  IHookInstaller,
+  IHookScriptGenerator,
+  HookInstallResult,
+  HookStatus,
+  HookUninstallResult,
+} from '../interfaces/hook-installer.js';
 import type { LoreConfig } from '../types/config.js';
 import { LORE_MARKER } from './hook-script-generator.js';
 
@@ -18,8 +24,8 @@ export class HookInstaller implements IHookInstaller {
   ) {}
 
   async install(repoRoot: string, options: { force: boolean }): Promise<HookInstallResult> {
-    const hooksDir = join(repoRoot, '.git', 'hooks');
-    const hookPath = join(hooksDir, 'commit-msg');
+    const hookPath = this.commitMsgHookPath(repoRoot);
+    const hooksDir = dirname(hookPath);
 
     await mkdir(hooksDir, { recursive: true });
 
@@ -54,7 +60,7 @@ export class HookInstaller implements IHookInstaller {
   }
 
   async uninstall(repoRoot: string): Promise<HookUninstallResult> {
-    const hookPath = join(repoRoot, '.git', 'hooks', 'commit-msg');
+    const hookPath = this.commitMsgHookPath(repoRoot);
 
     let content: string;
     try {
@@ -71,9 +77,34 @@ export class HookInstaller implements IHookInstaller {
     return { removed: true, hookPath, notLoreHook: false };
   }
 
+  /**
+   * Compare the installed commit-msg hook with the script the current
+   * config generates. Read-only: never writes or removes the hook.
+   */
+  async inspect(repoRoot: string): Promise<HookStatus> {
+    let content: string;
+    try {
+      content = await readFile(this.commitMsgHookPath(repoRoot), 'utf-8');
+    } catch {
+      return 'absent';
+    }
+
+    if (!this.isLoreHook(content)) {
+      return 'foreign';
+    }
+    return content === this.generateScript() ? 'current' : 'stale';
+  }
+
+  private commitMsgHookPath(repoRoot: string): string {
+    return join(repoRoot, '.git', 'hooks', 'commit-msg');
+  }
+
+  private generateScript(): string {
+    return this.scriptGenerator.generateCommitMsgHook(this.hooksConfig);
+  }
+
   private async writeHook(hookPath: string): Promise<void> {
-    const script = this.scriptGenerator.generateCommitMsgHook(this.hooksConfig);
-    await writeFile(hookPath, script, 'utf-8');
+    await writeFile(hookPath, this.generateScript(), 'utf-8');
     await chmod(hookPath, 0o755);
   }
 

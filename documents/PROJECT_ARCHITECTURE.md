@@ -444,8 +444,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/doctor.ts`
 - **Contains**: `registerDoctorCommand()` function plus health-check helpers.
-- **Single Responsibility**: Runs four health checks: config validity, Lore-id uniqueness, reference resolution, and superseded dependencies. `--all` widens the Lore-id uniqueness check to every ref.
-- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IOutputFormatter`, `constants.ts`.
+- **Single Responsibility**: Runs five health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, and the commit-msg hook. `--all` widens the Lore-id uniqueness check to every ref.
+- **Commit-msg hook check**: `IHookInstaller.inspect(repoRoot)` compares the installed hook with the script the current config generates. `current` is ok; `stale` (a Lore hook from an older CLI or an older `[hooks]` config) is a warning, ``commit-msg hook is out of date; run `lore hooks install` ``; `absent` and `foreign` (a hook Lore does not manage) are info. Outside a git repository the check is info and skipped.
+- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
 
 ### Entry Point
 

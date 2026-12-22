@@ -50,6 +50,9 @@ export const ENUM_ALLOWED_VALUES: Readonly<Record<EnumTrailerKey, readonly strin
 
 export const DECISION_TRAILER_KEYS = ['Constraint', 'Rejected', 'Directive'] as const;
 
+/** A trailer that records a decision (`Constraint`, `Rejected` or `Directive`). */
+export type DecisionTrailerKey = (typeof DECISION_TRAILER_KEYS)[number];
+
 export const LORE_ID_PATTERN = /^[0-9a-f]{8}$/;
 export const LORE_ID_LENGTH = 8;
 

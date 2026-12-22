@@ -172,6 +172,7 @@ export class GitClient implements IGitClient {
   async commit(message: string, options?: CommitOptions): Promise<CommitResult> {
     const args = ['commit'];
     if (options?.amend) args.push('--amend');
+    if (options?.allowEmpty) args.push('--allow-empty');
     if (options?.noEdit) {
       args.push('--no-edit');
     } else {

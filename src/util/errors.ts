@@ -29,7 +29,11 @@ export class GitError extends LoreError {
 
 export class NoStagedChangesError extends LoreError {
   constructor() {
-    super('No staged changes. Stage files with `git add` before running `lore commit`.', 3);
+    super(
+      'No staged changes. Stage files with `git add` before running `lore commit`, ' +
+        'or pass --allow-empty for a decision-only commit (for example, one that only retires atoms with --supersedes).',
+      3,
+    );
     this.name = 'NoStagedChangesError';
   }
 }

@@ -107,6 +107,8 @@ EOF
 
 Use a quoted heredoc (`<<'EOF'`) or `lore commit --file msg.json` (works in any shell, including PowerShell). Avoid `echo '...' |`: one apostrophe in the text ends the shell string.
 
+To retire atoms without changing files, pass `--allow-empty`: `lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <lore-id>`. Keep empty commits for `Supersedes`: path queries never show a commit that changes no files, so its `Constraint`, `Rejected` and `Directive` values would be invisible.
+
 Extra trailers such as `Co-Authored-By` go **inside** `trailers` (any key not listed in the schema is kept as a custom trailer). Never append them after the generated message: only the last paragraph is read as the trailer block, so a separate `Co-Authored-By` paragraph hides the Lore trailers.
 
 A `Lore-id` is generated automatically -- do not include one.
@@ -214,6 +216,7 @@ EOF
 | Full context | `lore context <path> --json` |
 | Line-level blame | `lore why <file>:<line> --json` |
 | Commit with Lore | `lore commit --file msg.json` (or a `<<'EOF'` heredoc) |
+| Retire atoms (no file changes) | `lore commit --allow-empty --intent "..." --supersedes <lore-id>` |
 | Search all lore | `lore search --text "query" --json` |
 | Check staleness | `lore stale <path> --json` |
 | Validate commits | `lore validate --from main` |

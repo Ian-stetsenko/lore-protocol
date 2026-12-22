@@ -23,6 +23,8 @@ export interface CommitResult {
 export interface CommitOptions {
   readonly amend?: boolean;
   readonly noEdit?: boolean;
+  /** Pass --allow-empty: record a commit that changes no files (decision-only / retirement). */
+  readonly allowEmpty?: boolean;
 }
 
 export interface DriftQuery {

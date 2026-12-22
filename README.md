@@ -85,6 +85,14 @@ lore commit <<'EOF'
 EOF
 ```
 
+To retire obsolete atoms without changing any files, pass `--allow-empty`:
+
+```sh
+lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <id>
+```
+
+Path queries (`context`, `constraints`, `rejected`, `directives`) never show a commit that changes no files, so put new `Constraint`, `Rejected` and `Directive` values on a commit that changes the files they apply to. `lore commit` warns when an empty commit carries them, and under `[validation] strict = true` it refuses the commit.
+
 ### 3. Query decision context
 
 ```sh

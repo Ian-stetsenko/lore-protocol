@@ -233,6 +233,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `domain.ts`, `constants.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `why`), `main.ts`.
 - **Key methods**: `resolve()`, `filterActive()`.
+- **Tie rule**: when several atoms supersede the same id, `resolve()` sorts the edge atoms by author date, then Lore-id, and keeps the first superseder in both the direct and the transitive pass, so `supersededBy` is the same whatever the input order or the split between `atoms` and `supersedingAtoms` ([#123](https://github.com/Ian-stetsenko/lore-protocol/issues/123)).
 
 #### `src/services/staleness-detector.ts`
 - **Contains**: `StalenessDetector` class.

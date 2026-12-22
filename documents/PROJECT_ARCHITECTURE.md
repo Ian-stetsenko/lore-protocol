@@ -398,7 +398,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `FollowRenamesDeps` interface, `resolveFollowRenamesArgs()` function.
 - **Single Responsibility**: Turns a parsed `--follow-renames` target into git log arguments: `PathResolver.toGitLogArgs(target, { followRenames: true })`, then, for a file target, asks HEAD (`IGitClient.getHeadPathType`) and rejects a `tree` with the directory error, since `src/services` without a trailing slash classifies as a file. A path HEAD lacks (an earlier name) is followed.
 - **Dependencies**: `PathResolver` (`toGitLogArgs`, `unfollowableTargetError`), `IGitClient` (`getHeadPathType`), `query.ts`.
-- **Dependents**: `path-query.ts`.
+- **Dependents**: `path-query.ts`, `log.ts`.
 
 #### `src/commands/helpers/output-detail.ts`
 - **Contains**: `createCompactOption()` (a Commander `Option` for `--compact`), `toOutputDetail(compact)`.
@@ -455,8 +455,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/log.ts`
 - **Contains**: `registerLogCommand()` function.
-- **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`).
-- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types.
+- **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`). `--follow-renames` (issue #108) takes exactly one path that is not a line range and resolves it through `resolveFollowRenamesArgs()`; zero or several paths, a line range, a directory or a glob exit 1 before any git walk starts. Without the flag the paths pass through unchanged.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IGitClient` (`getHeadPathType` only), `IOutputFormatter`, `follow-renames.ts`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, types.
 
 #### `src/commands/stale.ts`
 - **Contains**: `registerStaleCommand()` function.

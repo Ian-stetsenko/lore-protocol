@@ -13,6 +13,7 @@ import { JsonFormatter } from '../../src/formatters/json-formatter.js';
 import { DEFAULT_CONFIG } from '../../src/types/config.js';
 import { registerContextCommand } from '../../src/commands/context.js';
 import { registerConstraintsCommand } from '../../src/commands/constraints.js';
+import { registerLogCommand } from '../../src/commands/log.js';
 import { LoreError } from '../../src/util/errors.js';
 
 /**
@@ -81,6 +82,7 @@ async function runCli(cwd: string, argv: readonly string[]): Promise<Row[]> {
   program.exitOverride();
   registerContextCommand(program, deps);
   registerConstraintsCommand(program, deps);
+  registerLogCommand(program, deps);
 
   const outputs: string[] = [];
   const origLog = console.log;
@@ -151,6 +153,19 @@ describe('--follow-renames on a pure rename (real git)', () => {
     expect(ids(await runCli(join(root, 'src'), ['constraints', 'main.js', '--follow-renames']))).toEqual([
       'aaaa1111',
     ]);
+  });
+
+  it('follows the file in lore log', async () => {
+    expect(ids(await runCli(root, ['log', 'src/main.js']))).toEqual(['bbbb2222']);
+    expect(ids(await runCli(root, ['log', 'src/main.js', '--follow-renames']))).toEqual(['bbbb2222', 'aaaa1111']);
+  });
+
+  it('rejects two paths in lore log', async () => {
+    const error = await runCli(root, ['log', 'src/main.js', 'src/util.js', '--follow-renames'])
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(LoreError);
+    expect((error as LoreError).message).toBe('--follow-renames takes exactly one path (git can follow one file).');
   });
 
   it.each(['src/', 'src'])('rejects the directory %s with exit code 1', async (target) => {

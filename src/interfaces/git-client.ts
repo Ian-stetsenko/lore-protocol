@@ -103,8 +103,8 @@ export interface IGitClient {
   /**
    * Drift for one file: commits since `sinceCommitHash` that touched `path`,
    * on every branch; a merge counts when its result differs from each parent.
-   * Must agree with `countCommitsSinceBatch` (except for non-ASCII paths, which
-   * git quotes under core.quotePath: see #134).
+   * Must agree with `countCommitsSinceBatch`. `path` is a real repo-relative
+   * path, as in `RawCommit.filesChanged`.
    */
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
   /**
@@ -116,9 +116,9 @@ export interface IGitClient {
   resolveRef(ref: string): Promise<string>;
   getHeadMessage(): Promise<string>;
   /**
-   * Every file path in the HEAD tree, repo-relative and quoted the way
-   * `git log --name-only` quotes them, so the set compares directly with
-   * `RawCommit.filesChanged` (which is repo-relative even under a user's
+   * Every file path in the HEAD tree, repo-relative and unquoted (real file
+   * names, as in `RawCommit.filesChanged`), so the set compares directly
+   * with `filesChanged` (which is repo-relative even under a user's
    * `diff.relative = true`). Same result from any subdirectory.
    */
   listHeadFiles(): Promise<ReadonlySet<string>>;

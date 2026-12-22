@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { GitClient } from '../../src/services/git-client.js';
@@ -188,5 +188,58 @@ describe('GitClient.log --follow file listing in chunks', () => {
 
     expect(commits).toHaveLength(COMMIT_COUNT);
     expect(commits.every((c) => c.filesChanged.length === 1 && c.filesChanged[0] === 'big.txt')).toBe(true);
+  });
+});
+
+describe('GitClient.getHeadPathType', () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = makeRepo('lore-head-type-');
+    commitFiles(
+      root,
+      { 'src/services/a.ts': 'a\n', 'src/[x].ts': 'x\n', 'src/only/one.ts': '1\n', 'README.md': 'readme\n' },
+      'chore: initial',
+    );
+  });
+
+  it.each([
+    ['src/services/a.ts', 'blob'],
+    ['src/services', 'tree'],
+    ['src/missing.ts', null],
+    ['src/[x].ts', 'blob'],
+    ['src/*.ts', null],
+    ['.', 'tree'],
+  ])('reports %s as %s from the repository root', async (path, expected) => {
+    expect(await new GitClient(root).getHeadPathType(path)).toBe(expected);
+  });
+
+  it('resolves relative paths against a subdirectory cwd', async () => {
+    const client = new GitClient(join(root, 'src'));
+
+    expect(await client.getHeadPathType('services')).toBe('tree');
+    expect(await client.getHeadPathType('services/a.ts')).toBe('blob');
+    expect(await client.getHeadPathType('../README.md')).toBe('blob');
+    expect(await client.getHeadPathType('..')).toBe('tree');
+  });
+
+  it('reports a directory holding a single file as a tree, also as "." from inside it', async () => {
+    expect(await new GitClient(root).getHeadPathType('src/only')).toBe('tree');
+    expect(await new GitClient(join(root, 'src', 'only')).getHeadPathType('.')).toBe('tree');
+  });
+
+  it('accepts absolute paths, also through a symlinked spelling of the repository', async () => {
+    const client = new GitClient(join(root, 'src'));
+    const realRoot = realpathSync(root);
+    const otherSpelling = realRoot === root ? join(root, 'src', '..') : root;
+
+    expect(await client.getHeadPathType(join(realRoot, 'src', 'services'))).toBe('tree');
+    expect(await client.getHeadPathType(join(otherSpelling, 'src', 'services'))).toBe('tree');
+  });
+
+  it('returns null on an unborn HEAD', async () => {
+    const unborn = makeRepo('lore-head-type-unborn-');
+
+    expect(await new GitClient(unborn).getHeadPathType('anything')).toBeNull();
   });
 });

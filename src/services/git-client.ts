@@ -6,6 +6,7 @@ import type {
   BlameLine,
   CommitResult,
   CommitOptions,
+  HeadObjectType,
   LogOptions,
   DriftQuery,
 } from '../interfaces/git-client.js';
@@ -176,6 +177,9 @@ function splitFollowArgs(args: readonly string[]): FollowQuery {
 
   return { walkArgs: [...walkArgs, ...pathspec], filterArgs, maxCount };
 }
+
+/** Path spellings that always name a directory: `.`, `..` or ending in one. */
+const DOT_DIRECTORY_PATTERN = /(^|[\\/])\.\.?[\\/]?$/;
 
 /** Split a list into consecutive chunks of at most `size` items. */
 function chunked<T>(items: readonly T[], size: number): T[][] {
@@ -661,6 +665,32 @@ export class GitClient implements IGitClient, IGitConfigReader {
       HISTORY_WALK_MAX_BUFFER,
     );
     return new Set(stdout.split('\n').filter((line) => line.length > 0));
+  }
+
+  async getHeadPathType(path: string): Promise<HeadObjectType | null> {
+    if (DOT_DIRECTORY_PATTERN.test(path)) {
+      return 'tree';
+    }
+    // ls-tree takes the path as a literal pathspec, so git resolves it the
+    // same way `git log -- <path>` will: relative to cwd or absolute, through
+    // symlinks, with either separator. Each line is
+    // "<mode> <type> <object>\t<path>"; a file matches one entry and a
+    // directory its own tree entry. `.` and `..` list the directory's
+    // contents instead, so they are answered above.
+    let stdout: string;
+    try {
+      stdout = await this.exec(['ls-tree', 'HEAD', '--', `:(literal)${path}`]);
+    } catch (error: unknown) {
+      if (error instanceof GitError) {
+        return null;
+      }
+      throw error;
+    }
+    const entries = stdout.split('\n').filter(line => line.length > 0);
+    if (entries.length === 0) {
+      return null;
+    }
+    return entries.length === 1 ? (entries[0].split(' ')[1] as HeadObjectType) : 'tree';
   }
 
   /**

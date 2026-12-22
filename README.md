@@ -112,6 +112,8 @@ lore why src/services/auth.ts:42
 lore search --text "session" --confidence high
 ```
 
+**Renamed files.** Atoms stay recorded under the path a commit changed, so after `git mv src/app.js src/main.js` a query for `src/main.js` does not show decisions made on `src/app.js`. Add `--follow-renames` to `context`, `constraints`, `rejected`, `directives` or `tested` to follow the file through its renames (`git log --follow`): `lore context src/main.js --follow-renames`. It takes exactly one file, not a directory or glob, and cannot be combined with `--scope`. It follows renames git detects (the file kept at least half of its content); it does **not** follow a file split into several files or code extracted into a new file. Line queries (`lore why`, `lore context file:line`) already follow renames.
+
 ## Commands
 
 | Command | Description |

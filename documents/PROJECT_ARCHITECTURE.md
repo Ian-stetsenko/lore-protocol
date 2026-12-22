@@ -128,7 +128,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface.
 - **Single Responsibility**: Defines the contract for all git operations the application needs.
 - **Dependencies**: None.
-- **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`.
+- **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
 
 #### `src/interfaces/config-loader.ts`
 - **Contains**: `IConfigLoader` interface.
@@ -175,7 +175,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), `DECISION_TRAILER_KEYS` (Constraint, Rejected, Directive; used by the doctor orphaned-atoms check), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
 - **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
@@ -185,7 +185,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Says whether an atom carries a trailer: an array trailer with at least one value, an enum trailer that is not null, or a non-empty Lore-id. Any other key is never present. Custom trailers are never consulted.
 - **Pattern**: GRASP Pure Fabrication (`LoreAtom` is plain data).
 - **Dependencies**: `constants.ts`, `domain.ts` (type imports only).
-- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer).
+- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer), `doctor.ts` (orphaned-atoms candidates).
 
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
@@ -280,7 +280,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
 - **Dependencies**: `IGitClient`, `errors.ts`, Node.js `child_process`.
 - **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient`).
-- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`.
+- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
 
 #### `src/services/terminal-prompt.ts`
 - **Contains**: `TerminalPrompt` class.
@@ -444,9 +444,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/doctor.ts`
 - **Contains**: `registerDoctorCommand()` function plus health-check helpers.
-- **Single Responsibility**: Runs five health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, and the commit-msg hook. `--all` widens the Lore-id uniqueness check to every ref.
+- **Single Responsibility**: Runs six health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, the commit-msg hook, and orphaned atoms. `--all` widens the Lore-id uniqueness check to every ref.
 - **Commit-msg hook check**: `IHookInstaller.inspect(repoRoot)` compares the installed hook with the script the current config generates. `current` is ok; `stale` (a Lore hook from an older CLI or an older `[hooks]` config) is a warning, ``commit-msg hook is out of date; run `lore hooks install` ``; `absent` and `foreign` (a hook Lore does not manage) are info. Outside a git repository the check is info and skipped.
-- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
+- **Orphaned atoms check**: over the scanned atoms, the active ones (per `SupersessionResolver`) that change files and carry a `DECISION_TRAILER_KEYS` trailer (Constraint, Rejected, Directive) are candidates. A candidate whose every changed file is absent from `IGitClient.listHeadFiles()` is reported as info, one detail line per atom listing up to three files then `(+N more)`. A renamed-away file counts as gone. An atom on a commit that deleted all its files is reported too; it can be left as is (path queries on the deleted path still find it) or superseded by an atom on a surviving file. With no candidates the HEAD tree is never listed; a `GitError` from the listing gives one `Orphaned atoms (skipped)` warning. The exit code is unaffected.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`, `trailer-presence.ts`.
 
 ### Entry Point
 

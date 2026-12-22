@@ -45,6 +45,23 @@ const RECORD_SEP = '\x1E';
 const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E';
 
 /**
+ * Global option pinning porcelain diff output (log --name-only, diff) to
+ * repository-relative paths. A user's `diff.relative = true` would otherwise
+ * make those paths cwd-relative and drop files outside cwd when run from a
+ * subdirectory. `-c` works on every git version, unlike `--no-relative`.
+ */
+const REPO_RELATIVE_DIFF = ['-c', 'diff.relative=false'] as const;
+
+/** The git subcommand in an argument list, skipping leading `-c <name=value>` pairs. */
+function subcommandOf(args: readonly string[]): string | undefined {
+  let index = 0;
+  while (args[index] === '-c') {
+    index += 2;
+  }
+  return args[index];
+}
+
+/**
  * Blame porcelain line pattern.
  * Matches the commit hash at the start of each blame output block.
  */
@@ -177,7 +194,7 @@ export class GitClient implements IGitClient {
 
   async hasStagedChanges(): Promise<boolean> {
     try {
-      const stdout = await this.exec(['diff', '--cached', '--name-only']);
+      const stdout = await this.exec([...REPO_RELATIVE_DIFF, 'diff', '--cached', '--name-only']);
       return stdout.trim().length > 0;
     } catch {
       return false;
@@ -240,7 +257,7 @@ export class GitClient implements IGitClient {
       ? ['--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...commits.map(c => c.hash)]
       : ['--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args];
 
-    const stdout = await this.exec(['log', ...nameArgs]);
+    const stdout = await this.exec([...REPO_RELATIVE_DIFF, 'log', ...nameArgs]);
     const filesByHash = this.parseFilesChangedOutput(stdout);
 
     return commits.map(commit => ({
@@ -315,6 +332,7 @@ export class GitClient implements IGitClient {
 
     const wantedPaths = new Set(queries.map((q) => q.path));
     const stdout = await this.exec([
+      ...REPO_RELATIVE_DIFF,
       'log',
       `--format=%x1E%H%x1F%P`,
       '--name-only',
@@ -429,6 +447,17 @@ export class GitClient implements IGitClient {
   async resolveRef(ref: string): Promise<string> {
     const stdout = await this.exec(['rev-parse', ref]);
     return stdout.trim();
+  }
+
+  async listHeadFiles(): Promise<ReadonlySet<string>> {
+    // --full-tree: repo-relative paths from any subdirectory, like log
+    // --name-only. No -z, so non-ASCII paths are quoted (core.quotePath)
+    // exactly as filesChanged entries are.
+    const stdout = await this.exec(
+      ['ls-tree', '-r', '--name-only', '--full-tree', 'HEAD'],
+      HISTORY_WALK_MAX_BUFFER,
+    );
+    return new Set(stdout.split('\n').filter((line) => line.length > 0));
   }
 
   /**
@@ -587,9 +616,9 @@ export class GitClient implements IGitClient {
       if (error instanceof Error) {
         const execError = error as { stderr?: string; code?: number };
         const stderr = execError.stderr ?? error.message;
-        throw new GitError(`git ${args[0]} failed: ${stderr}`);
+        throw new GitError(`git ${subcommandOf(args)} failed: ${stderr}`);
       }
-      throw new GitError(`git ${args[0]} failed: unknown error`);
+      throw new GitError(`git ${subcommandOf(args)} failed: unknown error`);
     }
   }
 }

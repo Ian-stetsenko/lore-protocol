@@ -338,3 +338,70 @@ describe('GitClient.countCommitsSinceBatch on merged history', () => {
     }
   });
 });
+
+describe('GitClient under diff.relative = true, run from a subdirectory', () => {
+  let relRoot: string;
+  const ids: Record<string, string> = {};
+
+  function rgit(...args: string[]): string {
+    return execFileSync('git', args, { cwd: relRoot, env, encoding: 'utf-8' });
+  }
+
+  function rcommit(file: string, message: string): string {
+    const full = join(relRoot, file);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, `${message}\n${Date.now()}\n`);
+    rgit('add', '-A');
+    rgit('commit', '-q', '-m', message);
+    return rgit('rev-parse', 'HEAD').trim();
+  }
+
+  beforeAll(() => {
+    relRoot = mkdtempSync(join(tmpdir(), 'lore-git-relative-'));
+    rgit('init', '-q', '-b', 'main');
+    ids.initial = rcommit('README.md', 'chore: initial commit');
+    ids.atom = rcommit('pkg/a.ts', 'feat: pkg atom\n\nLore-id: aaaa1111');
+    ids.outside = rcommit('other/b.ts', 'feat: outside atom\n\nLore-id: bbbb2222');
+    // Repository config, as a user would set it; GitClient must override it.
+    rgit('config', 'diff.relative', 'true');
+  });
+
+  afterAll(() => {
+    rmSync(relRoot, { recursive: true, force: true });
+  });
+
+  it('log lists repo-relative changed files, including files outside cwd', async () => {
+    const client = new GitClient(join(relRoot, 'pkg'));
+
+    const commits = await client.log([], { loreOnly: true });
+
+    expect(commits.map((c) => c.filesChanged)).toEqual([['other/b.ts'], ['pkg/a.ts']]);
+  });
+
+  it('countCommitsSinceBatch counts a path outside cwd', async () => {
+    const client = new GitClient(join(relRoot, 'pkg'));
+
+    const counts = await client.countCommitsSinceBatch([
+      { path: 'other/b.ts', sinceCommitHash: ids.atom },
+    ]);
+
+    expect(counts.get(driftQueryKey(ids.atom, 'other/b.ts'))).toBe(1);
+  });
+
+  it('hasStagedChanges sees a staged file outside cwd', async () => {
+    const client = new GitClient(join(relRoot, 'pkg'));
+    writeFileSync(join(relRoot, 'other', 'b.ts'), 'changed\n');
+    rgit('add', 'other/b.ts');
+    try {
+      expect(await client.hasStagedChanges()).toBe(true);
+    } finally {
+      rgit('reset', '-q');
+    }
+  });
+
+  it('names the git subcommand, not -c, when a guarded command fails', async () => {
+    const client = new GitClient(join(relRoot, 'pkg'));
+
+    await expect(client.log(['--not-a-real-option'])).rejects.toThrow(/^git log failed/);
+  });
+});

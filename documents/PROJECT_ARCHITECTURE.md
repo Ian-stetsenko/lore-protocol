@@ -125,7 +125,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 ### Interfaces Layer
 
 #### `src/interfaces/git-client.ts`
-- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface.
+- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets).
 - **Single Responsibility**: Defines the contract for all git operations the application needs.
 - **Dependencies**: None.
 - **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
@@ -313,6 +313,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/git-client.ts`
 - **Contains**: `GitClient` class.
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
+- **`log()` with `--follow`** (`GIT_FOLLOW_ARG`, detected among the options before `--` by `hasGitFlag()`, as `-L` is): git applies `--grep` and `--author` before `--follow` tracks a rename, so a rename commit they drop hides the file's earlier names. `logFollowingRenames()` therefore walks hashes only (`git log --follow --format=%H` with the walk args such as `--since` and the pathspec), then reads the commits with `git log --no-walk=unsorted --format=<LOG_FORMAT> <commit filters> <hashes>`, so git still applies the message pre-filters and `--author`, in walk order; `--max-count` is applied to the result. `--follow` and `-L` cannot be re-run with `--full-diff`, so their changed files are listed by hash. Both by-hash passes run 500 hashes per call (`NO_WALK_HASH_CHUNK`) to stay under the Windows command-line limit.
 - **Dependencies**: `IGitClient`, `IGitConfigReader`, `errors.ts`, Node.js `child_process`.
 - **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient` or `IGitConfigReader`).
 - **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `getConfig()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).

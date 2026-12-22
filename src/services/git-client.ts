@@ -9,7 +9,7 @@ import type {
   LogOptions,
   DriftQuery,
 } from '../interfaces/git-client.js';
-import { driftQueryKey } from '../interfaces/git-client.js';
+import { driftQueryKey, GIT_FOLLOW_ARG } from '../interfaces/git-client.js';
 import type { IGitConfigReader } from '../interfaces/git-config-reader.js';
 import { GitError } from '../util/errors.js';
 
@@ -100,6 +100,93 @@ const LORE_ONLY_ARGS: readonly string[] = ['--extended-regexp', '--grep=^Lore-id
 const SUPERSEDES_ONLY_PATTERN = '^Supersedes[[:space:]]*:';
 
 /**
+ * Hashes per `git log --no-walk` call in the by-hash passes. 500 hashes of
+ * 41 characters stay well under the 32,767-character Windows command line.
+ */
+const NO_WALK_HASH_CHUNK = 500;
+
+/**
+ * git log options that select commits by message or identity. git applies
+ * them before --follow tracks a rename, so under --follow they move from the
+ * rename walk to the --no-walk pass over its hashes (see logFollowingRenames).
+ */
+const COMMIT_FILTER_OPTIONS: ReadonlySet<string> = new Set([
+  '--all-match',
+  '--invert-grep',
+  '--extended-regexp',
+  '-E',
+  '--regexp-ignore-case',
+  '-i',
+  '--fixed-strings',
+  '-F',
+  '--basic-regexp',
+  '--perl-regexp',
+  '-P',
+]);
+const COMMIT_FILTER_PREFIXES: readonly string[] = ['--grep=', '--author=', '--committer='];
+
+/** `--max-count=<n>` and `-n<n>`; `-n <n>` is handled as a pair. */
+const MAX_COUNT_PATTERN = /^(?:--max-count=|-n)(\d+)$/;
+
+/** Rename-walk arguments split from the commit filters git must not see first. */
+interface FollowQuery {
+  readonly walkArgs: readonly string[];
+  readonly filterArgs: readonly string[];
+  readonly maxCount: number | null;
+}
+
+/**
+ * Whether `flag` appears among the options of a git argument list, i.e.
+ * before any `--` pathspec separator. Matches the bare flag and its stuck
+ * value forms (`--flag=x`, `-Lx`).
+ */
+function hasGitFlag(args: readonly string[], flag: string): boolean {
+  const separatorIndex = args.indexOf('--');
+  const options = separatorIndex === -1 ? args : args.slice(0, separatorIndex);
+  const stuckPrefix = flag.startsWith('--') ? `${flag}=` : flag;
+  return options.some(arg => arg === flag || arg.startsWith(stuckPrefix));
+}
+
+/**
+ * Split `--follow` log args into the rename walk (revisions, dates,
+ * pathspec), the commit filters (--grep, --author, their modifiers) and
+ * --max-count, which counts commits that pass the filters.
+ */
+function splitFollowArgs(args: readonly string[]): FollowQuery {
+  const separatorIndex = args.indexOf('--');
+  const options = separatorIndex === -1 ? args : args.slice(0, separatorIndex);
+  const pathspec = separatorIndex === -1 ? [] : args.slice(separatorIndex);
+  const walkArgs: string[] = [];
+  const filterArgs: string[] = [];
+  let maxCount: number | null = null;
+
+  for (let index = 0; index < options.length; index += 1) {
+    const arg = options[index];
+    const pairedCount = arg === '-n' ? options[index + 1] : undefined;
+    const countMatch = MAX_COUNT_PATTERN.exec(pairedCount === undefined ? arg : `-n${pairedCount}`);
+    if (countMatch) {
+      maxCount = parseInt(countMatch[1], 10);
+      if (pairedCount !== undefined) index += 1;
+    } else if (COMMIT_FILTER_OPTIONS.has(arg) || COMMIT_FILTER_PREFIXES.some(prefix => arg.startsWith(prefix))) {
+      filterArgs.push(arg);
+    } else {
+      walkArgs.push(arg);
+    }
+  }
+
+  return { walkArgs: [...walkArgs, ...pathspec], filterArgs, maxCount };
+}
+
+/** Split a list into consecutive chunks of at most `size` items. */
+function chunked<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    chunks.push(items.slice(offset, offset + size));
+  }
+  return chunks;
+}
+
+/**
  * Escape regex metacharacters for a POSIX ERE --grep pattern. Escaping any
  * other character is undefined behaviour in POSIX, so only these are escaped.
  */
@@ -121,6 +208,23 @@ export class GitClient implements IGitClient, IGitConfigReader {
   }
 
   async log(args: readonly string[], options?: LogOptions): Promise<readonly RawCommit[]> {
+    const effectiveArgs = this.withMessagePreFilters(args, options);
+    const isFollow = hasGitFlag(effectiveArgs, GIT_FOLLOW_ARG);
+    const hasLFlag = hasGitFlag(effectiveArgs, '-L');
+
+    const commits = await this.readCommits(effectiveArgs, isFollow, hasLFlag);
+
+    if (options?.skipFilesChanged) {
+      return commits;
+    }
+
+    // -L and --follow cannot be re-run with --full-diff, so their files are
+    // listed by hash.
+    return this.withFilesChanged(commits, effectiveArgs, hasLFlag || isFollow);
+  }
+
+  /** Prepend the git-level message pre-filters LogOptions asks for. */
+  private withMessagePreFilters(args: readonly string[], options?: LogOptions): readonly string[] {
     let effectiveArgs: readonly string[] = options?.loreOnly ? [...LORE_ONLY_ARGS, ...args] : args;
     if (options?.scope) {
       // Conventional-commit scope pushdown: git skips commits whose message
@@ -146,23 +250,46 @@ export class GitClient implements IGitClient, IGitConfigReader {
         ...effectiveArgs,
       ];
     }
-    const hasLFlag = effectiveArgs.some(arg => arg.startsWith('-L'));
+    return effectiveArgs;
+  }
 
-    const baseArgs = hasLFlag
-      ? ['log', ...effectiveArgs]
-      : ['log', `--format=${LOG_FORMAT}`, ...effectiveArgs];
-
-    const stdout = await this.exec(baseArgs);
-
-    const commits = hasLFlag
-      ? this.parseLFlagOutput(stdout)
-      : this.parseLogOutput(stdout);
-
-    if (options?.skipFilesChanged) {
-      return commits;
+  private async readCommits(
+    effectiveArgs: readonly string[],
+    isFollow: boolean,
+    hasLFlag: boolean,
+  ): Promise<readonly RawCommit[]> {
+    if (isFollow) {
+      return this.logFollowingRenames(effectiveArgs);
     }
+    if (hasLFlag) {
+      return this.parseLFlagOutput(await this.exec(['log', ...effectiveArgs]));
+    }
+    return this.parseLogOutput(await this.exec(['log', `--format=${LOG_FORMAT}`, ...effectiveArgs]));
+  }
 
-    return this.withFilesChanged(commits, effectiveArgs, hasLFlag);
+  /**
+   * `git log --follow` in two steps. git applies --grep and --author before
+   * --follow tracks a rename, so a rename commit they drop (a plain `git mv`
+   * without a Lore-id, say) hides every commit made under the file's earlier
+   * names. The walk therefore lists hashes with no commit filters, and a
+   * --no-walk=unsorted pass over those hashes applies the filters in walk
+   * order; --max-count then counts the commits that passed, as it would
+   * without --follow.
+   */
+  private async logFollowingRenames(args: readonly string[]): Promise<readonly RawCommit[]> {
+    const { walkArgs, filterArgs, maxCount } = splitFollowArgs(args);
+    const walkOutput = await this.exec(['log', '--format=%H', ...walkArgs], HISTORY_WALK_MAX_BUFFER);
+    const hashes = walkOutput.split('\n').filter(line => line.length > 0);
+
+    const commits: RawCommit[] = [];
+    for (const chunk of chunked(hashes, NO_WALK_HASH_CHUNK)) {
+      if (maxCount !== null && commits.length >= maxCount) break;
+      const stdout = await this.exec([
+        'log', '--no-walk=unsorted', `--format=${LOG_FORMAT}`, ...filterArgs, ...chunk,
+      ]);
+      commits.push(...this.parseLogOutput(stdout));
+    }
+    return maxCount === null ? commits : commits.slice(0, maxCount);
   }
 
   async blame(file: string, lineStart: number, lineEnd: number): Promise<readonly BlameLine[]> {
@@ -273,29 +400,52 @@ export class GitClient implements IGitClient, IGitConfigReader {
    * merge commits list no files either way; root commits now list their
    * files (diff-tree without --root always showed none).
    *
-   * The -L flag does not support --format, so there the already-parsed
-   * hashes are queried via --no-walk instead.
+   * -L does not support --format, and --follow needs exactly one pathspec and
+   * rejects --full-diff, so for both the already-parsed hashes are listed via
+   * --no-walk instead, in chunks of NO_WALK_HASH_CHUNK hashes.
    */
   private async withFilesChanged(
     commits: readonly RawCommit[],
     args: readonly string[],
-    hasLFlag: boolean,
+    listByHash: boolean,
   ): Promise<readonly RawCommit[]> {
     if (commits.length === 0) {
       return commits;
     }
 
-    const nameArgs = hasLFlag
-      ? ['--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...commits.map(c => c.hash)]
-      : ['--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args];
-
-    const stdout = await this.exec([...REPO_RELATIVE_DIFF, 'log', ...nameArgs]);
-    const filesByHash = this.parseFilesChangedOutput(stdout);
+    const filesByHash = listByHash
+      ? await this.listFilesByHash(commits.map(c => c.hash))
+      : await this.listFilesByRange(args);
 
     return commits.map(commit => ({
       ...commit,
       filesChanged: filesByHash.get(commit.hash) ?? [],
     }));
+  }
+
+  /** Changed files of every commit the log args select, in one pass. */
+  private async listFilesByRange(args: readonly string[]): Promise<Map<string, readonly string[]>> {
+    const stdout = await this.exec([
+      ...REPO_RELATIVE_DIFF, 'log', '--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args,
+    ]);
+    return this.parseFilesChangedOutput(stdout);
+  }
+
+  /**
+   * Changed files of the given commits, one `git log --no-walk` per chunk of
+   * NO_WALK_HASH_CHUNK hashes so the command line stays within OS limits.
+   */
+  private async listFilesByHash(hashes: readonly string[]): Promise<Map<string, readonly string[]>> {
+    const filesByHash = new Map<string, readonly string[]>();
+    for (const chunk of chunked(hashes, NO_WALK_HASH_CHUNK)) {
+      const stdout = await this.exec([
+        ...REPO_RELATIVE_DIFF, 'log', '--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...chunk,
+      ]);
+      for (const [hash, files] of this.parseFilesChangedOutput(stdout)) {
+        filesByHash.set(hash, files);
+      }
+    }
+    return filesByHash;
   }
 
   /**

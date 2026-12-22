@@ -248,6 +248,20 @@ describe('GitClient.commit hash', () => {
     expect(result.hash).toBe(shortHead());
     expect(result.hash).not.toBe(before);
   });
+
+  it('records a commit that changes no files with allowEmpty (and git refuses it without)', async () => {
+    const client = new GitClient(commitRoot);
+    const before = shortHead();
+
+    await expect(client.commit('chore(lore): retire without the flag')).rejects.toThrow();
+    expect(shortHead()).toBe(before);
+
+    const result = await client.commit('chore(lore): retire obsolete atoms', { allowEmpty: true });
+
+    expect(result.hash).toBe(shortHead());
+    expect(result.hash).not.toBe(before);
+    expect(await client.getFilesChanged('HEAD')).toEqual([]);
+  });
 });
 
 describe('GitClient.countCommitsSinceBatch', () => {

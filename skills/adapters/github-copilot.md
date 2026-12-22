@@ -4,12 +4,10 @@ This project uses the **Lore protocol** (v1.0) to embed structured decision cont
 
 ## Before Modifying Any File
 
-Run these commands in the terminal for every file or directory you are about to change:
+Run this in the terminal for every file or directory you are about to change:
 
 ```sh
-lore constraints <path> --json
-lore rejected <path> --json
-lore directives <path> --json
+lore context <path> --only constraint,rejected,directive --compact --json
 ```
 
 **Rules:**

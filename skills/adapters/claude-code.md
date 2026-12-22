@@ -7,9 +7,7 @@ This project uses the **Lore protocol** (v1.0) to embed structured decision cont
 Query the Lore context for every file or directory you are about to change:
 
 ```sh
-lore constraints <path> --json
-lore rejected <path> --json
-lore directives <path> --json
+lore context <path> --only constraint,rejected,directive --compact --json
 ```
 
 **Rules:**
@@ -17,7 +15,7 @@ lore directives <path> --json
 - **Rejected** = approach already tried and abandoned (`alternative | reason`). Do not re-explore it.
 - **Directive** = standing instruction. Follow it.
 
-If `lore constraints` returns results for a file, verify your planned changes comply before writing code. If `lore rejected` matches your intended approach, choose a different one.
+If constraints exist for a file, verify your planned changes comply before writing code. If a rejected alternative matches your intended approach, choose a different one.
 
 ## When Committing
 

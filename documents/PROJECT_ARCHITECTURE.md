@@ -175,10 +175,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/trailer-presence.ts`
 - **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
@@ -363,10 +363,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `path-query.ts`, `search.ts`, `log.ts`, `why.ts`.
 
 #### `src/commands/helpers/option-parsers.ts`
-- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers.
+- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers, and the `trailerKeyListParser(allowed)` factory that builds a coercer for a comma-separated trailer-key list (case-insensitive, `-` or `_`, deduplicated; an empty or unknown entry throws `Expected trailer keys from <allowed>, got "<entry>"`).
 - **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged; `parseFilePath` rejects an empty value and returns any other path unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
-- **Dependencies**: `duration.ts`.
-- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
+- **Dependencies**: `duration.ts`, `domain.ts` (types).
+- **Dependents**: `path-query.ts`, `context.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
 - **Directive**: New Commander coercers belong here, and must throw rather than return a sentinel such as `NaN`.
 
 #### `src/commands/init.ts`
@@ -376,8 +376,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/context.ts`
 - **Contains**: `registerContextCommand()` function.
-- **Single Responsibility**: Full lore summary showing ALL trailer types. Delegates to `executePathQuery()` with `visibleTrailers: 'all'`.
-- **Dependencies**: `path-query.ts`.
+- **Single Responsibility**: Full lore summary showing ALL trailer types. Delegates to `executePathQuery()` with `visibleTrailers: 'all'`, or with the keys parsed from `--only <keys>` (`trailerKeyListParser(SELECTABLE_TRAILER_KEYS)`), which also drops atoms carrying none of them. Custom trailers are always serialized, as on the narrow verbs, and never select an atom.
+- **Dependencies**: `path-query.ts`, `option-parsers.ts`, `constants.ts`.
 
 #### `src/commands/constraints.ts`
 - **Contains**: `registerConstraintsCommand()` function.

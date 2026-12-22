@@ -9,8 +9,8 @@ import { DECISION_TRAILER_KEYS, type DecisionTrailerKey } from '../util/constant
  * empty commits are meant for retiring atoms.
  *
  * `countOf` returns how many values the message has for a decision trailer.
- * Shared, like `trailer-count-rule.ts`, so `lore commit` and `lore validate`
- * report the same warning for the same message.
+ * Used by `CommitBuilder`; a free function like `trailer-count-rule.ts` so
+ * `lore validate` can share it later.
  */
 export function findEmptyCommitTrailerIssues(
   countOf: (key: DecisionTrailerKey) => number,

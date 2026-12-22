@@ -264,6 +264,13 @@ describe('GitClient.commit hash', () => {
   });
 });
 
+describe('GitClient.getFilesChanged', () => {
+  it('lists the files a root commit adds', async () => {
+    // The harness's .empty-gitconfig is committed with it, so assert containment.
+    expect(await new GitClient(root).getFilesChanged(hashes.initial)).toContain('README.md');
+  });
+});
+
 describe('GitClient.countCommitsSinceBatch', () => {
   it('matches countCommitsSince from both repo root and a subdirectory, supports short hashes, and omits unknown hashes', async () => {
     const fromRoot = new GitClient(root);

@@ -59,8 +59,10 @@ function collectReferencePairs(input: CommitInput): ReadonlyArray<{ readonly tra
  * no files. Without --allow-empty a new commit needs staged changes; an amend
  * without it is never treated as empty (git itself refuses to amend into an
  * empty commit). With --allow-empty and nothing staged, an amend is empty
- * when HEAD changes no files: a merge HEAD also lists none, which can only
- * add an advisory warning.
+ * when HEAD changes no files (a root HEAD lists its files). A merge HEAD
+ * lists none either, so amending one gets the empty-commit warning, which
+ * strict mode turns into an error; path queries simplify merges away too,
+ * so the warning holds for them.
  */
 async function detectEmptyCommit(
   options: CommitCommandOptions,

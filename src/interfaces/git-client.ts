@@ -80,6 +80,10 @@ export interface IGitClient {
   hasStagedChanges(): Promise<boolean>;
   getRepoRoot(): Promise<string>;
   isInsideRepo(): Promise<boolean>;
+  /**
+   * Files one commit changes. A root commit lists every file it adds; a merge
+   * commit lists none (no combined diff), as path queries see it.
+   */
   getFilesChanged(commitHash: string): Promise<readonly string[]>;
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
   /**

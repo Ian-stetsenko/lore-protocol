@@ -222,6 +222,9 @@ export class GitClient implements IGitClient {
       '--no-commit-id',
       '--name-only',
       '-r',
+      // A root commit has no parent to diff against: without --root it
+      // would list no files and read as an empty commit.
+      '--root',
       commitHash,
     ]);
     return stdout.trim().split('\n').filter(line => line.length > 0);

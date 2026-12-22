@@ -169,4 +169,23 @@ describe('lore commit --allow-empty retires atoms (real git)', () => {
       expect.objectContaining({ lore_id: ATOM_ID, superseded: true, superseded_by: retirementId }),
     ]);
   });
+
+  it('does not treat amending a root commit that adds files as an empty commit', async () => {
+    const repoRoot = root;
+    root = mkdtempSync(join(tmpdir(), 'lore-commit-allow-empty-root-'));
+    try {
+      git('init', '-q', '-b', 'main');
+      commitFile('src/app.js', 'export {};\n', 'feat: first file');
+
+      const success = await runLore([
+        'commit', '--amend', '--allow-empty', '--intent', 'feat: first file', '--constraint', 'keep it small',
+      ]);
+
+      expect(success.warnings).toEqual([]);
+      expect(git('rev-list', '--count', 'HEAD').trim()).toBe('1');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      root = repoRoot;
+    }
+  });
 });

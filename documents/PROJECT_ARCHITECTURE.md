@@ -515,7 +515,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 **Why**: The volatile git CLI (which uses `child_process.execFile`, custom format strings, and porcelain output) is wrapped behind the stable `IGitClient` domain interface. The `GitClient` class translates between the git binary's text-based protocol and the application's `RawCommit`/`BlameLine` types.
 
-**How**: `GitClient implements IGitClient`. The `exec()` private method runs git commands and converts errors to `GitError`. Private parser methods (`parseLogOutput`, `parseLFlagOutput`, `parseBlameOutput`) adapt git's various output formats into the application's data structures.
+**How**: `GitClient implements IGitClient`. The `exec()` private method runs the read commands whose output is parsed (`PINNED_SUBCOMMANDS`: `log`, `diff`, `diff-tree`, `ls-tree`, `blame`) with `PINNED_CONFIG` (`-c diff.relative=false -c log.follow=false -c log.showRoot=true -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8`), so user settings cannot change parsed output, and converts errors to `GitError`. `commit` is not pinned: git exports `-c` settings to the hooks it runs (`GIT_CONFIG_PARAMETERS`), and a user's hooks must see the user's config. Every `git log` call passes an explicit `--format`; `-L` included: the line-range walk prints only `%H` records and the commits are read by hash with `LOG_FORMAT`, so git's default, user-configurable log output (log.date, format.pretty, notes) is never parsed. Private parser methods (`parseLogOutput`, `parseFilesChangedOutput`, `parseBlameOutput`) adapt git's output formats into the application's data structures.
 
 ---
 

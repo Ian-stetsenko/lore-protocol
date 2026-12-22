@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`superseded_by` no longer depends on the command**: when two atoms supersede the same atom, `log`, `search`, `why` and the path queries (`log <path>`, `constraints <path> --all`, ...) all report the earliest superseder, by author date and then Lore-id. Path queries used to report the latest one when it touched another file. In rebased histories where author and committer dates differ, `log` and `search` may name a different superseder than before. Supersession is still resolved against HEAD under `search --since` / `--until`, so an atom can show as superseded by a commit after `--until`; the `--since` / `--until` / `--max-commits` help text and the README now say so. ([#123](https://github.com/Ian-stetsenko/lore-protocol/issues/123))
+- **`lore stale` drift no longer changes meaning on large repos**: when the one-pass drift count fails (for example over the buffer limit) and `stale` falls back to counting per file, the fallback now counts the same commits as the batch pass. It used `git rev-list --count`, which prunes side-branch history, so a side-branch change that a merge discarded or a later commit reverted was missed (2 commits became 1 or 0). Drift is the number of commits since the atom that touched the file, on every branch; a merge counts when its result differs from each parent. `stale --drift` help and the README now say so. ([#124](https://github.com/Ian-stetsenko/lore-protocol/issues/124))
 
 ### Migration notes
 

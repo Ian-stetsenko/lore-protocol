@@ -197,7 +197,7 @@ intent_max_length = 72
 
 [stale]
 older_than = "6m"      # Age threshold for staleness detection
-drift_threshold = 20   # File-change threshold for staleness detection
+drift_threshold = 20   # Drift threshold for staleness detection (see below)
 
 [output]
 default_format = "text"
@@ -213,6 +213,8 @@ allow_fixup = true     # Skip fixup!/squash! commits in the commit-msg hook
 skip_authors = []
 skip_patterns = ["^Merge "]
 ```
+
+**Drift** (`lore stale --drift`, `drift_threshold`) is the number of commits since the atom that touched the file, counting every branch: a side-branch change counts even when a merge kept the other side or a later commit reverted it, and a merge counts when its result differs from each parent (for example a conflict resolution).
 
 The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
 

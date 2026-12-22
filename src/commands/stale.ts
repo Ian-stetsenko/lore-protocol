@@ -42,7 +42,7 @@ export function registerStaleCommand(
     )
     .option(
       '--drift <n>',
-      'Flag files with more than n commits since the atom; overrides [stale] drift_threshold',
+      'Flag files with more than n commits since the atom; overrides [stale] drift_threshold. Drift counts the commits since the atom that touched the file, on every branch; a merge counts when its result differs from each parent',
       parseNonNegativeInt,
     )
     .option('--low-confidence', 'Flag low-confidence atoms')

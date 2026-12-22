@@ -18,9 +18,9 @@ const execFile = promisify(execFileCb);
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 
 /**
- * Buffer for the whole-history `--name-only` walk behind countCommitsSinceBatch,
- * whose output grows with history size (roughly 50 bytes per commit plus one
- * line per changed file).
+ * Buffer for history-length `--name-only` walks (countCommitsSinceBatch and
+ * its per-file fallback countCommitsSince), whose output grows with history
+ * size (roughly 50 bytes per commit plus one line per changed file).
  */
 const HISTORY_WALK_MAX_BUFFER = 256 * 1024 * 1024;
 
@@ -51,6 +51,14 @@ const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E'
  * subdirectory. `-c` works on every git version, unlike `--no-relative`.
  */
 const REPO_RELATIVE_DIFF = ['-c', 'diff.relative=false'] as const;
+
+/**
+ * `git log` options that decide which commits count as drift, shared by
+ * countCommitsSinceBatch and countCommitsSince so the two cannot disagree.
+ * This `-c` follows the `log` subcommand: it is the combined-diff option,
+ * which lists a merge's file only when the result differs from every parent.
+ */
+const DRIFT_DIFF_ARGS = ['-c', '--name-only', '--no-renames'] as const;
 
 /** The git subcommand in an argument list, skipping leading `-c <name=value>` pairs. */
 function subcommandOf(args: readonly string[]): string | undefined {
@@ -300,31 +308,54 @@ export class GitClient implements IGitClient {
     return map;
   }
 
+  /**
+   * Drift for one file: commits in `<since>..HEAD` whose drift listing names
+   * `path`, the same rule as countCommitsSinceBatch, so the per-file fallback
+   * agrees with the batch pass on merged histories (#124).
+   *
+   * Only this query adds `--full-history`: its pathspec would otherwise turn
+   * on TREESAME pruning and drop side-branch commits whose change a merge
+   * discarded or a later commit reverted (plain `rev-list --count -- <path>`
+   * undercounts those). The batch walk has no pathspec, so git never prunes
+   * it. The exact-path check keeps glob characters in `path` from matching
+   * other files, as the batch's exact lookup does. Each record is only a
+   * separator plus the file name, so output stays small.
+   */
   async countCommitsSince(path: string, sinceCommitHash: string): Promise<number> {
     // Paths stored in atoms are repository-relative (as git reports them),
     // while this client may run from a subdirectory. The `:(top)` pathspec
     // magic anchors the path at the repository root regardless of cwd, so
     // `lore stale` no longer reports zero drift from nested directories (#60).
     const stdout = await this.exec([
-      'rev-list',
-      '--count',
+      ...REPO_RELATIVE_DIFF,
+      'log',
+      '--full-history',
+      ...DRIFT_DIFF_ARGS,
+      '--format=%x1E',
       `${sinceCommitHash}..HEAD`,
       '--',
       `:(top)${path}`,
-    ]);
-    return parseInt(stdout.trim(), 10);
+    ], HISTORY_WALK_MAX_BUFFER);
+    return stdout
+      .split(RECORD_SEP)
+      .filter((record) => record.split(/\r?\n/).some((line) => line.trim() === path))
+      .length;
   }
 
   /**
    * Compute drift counts for many `(sinceCommitHash, path)` pairs in a single
    * `git log --name-only --no-renames -c` pass over HEAD.
    *
-   * Replaces O(atoms * files) serial `git rev-list --count` spawns, which take
+   * Replaces O(atoms * files) serial per-file `countCommitsSince` spawns, which take
    * minutes on Windows and large lore corpora. Paths from `--name-only` are
-   * always repository-relative regardless of cwd (preserving #60). `-c` includes
-   * merge conflict resolutions so counts align with `rev-list -- <path>` on
-   * merged histories (the only residual difference is git's TREESAME side-branch
-   * pruning on reverted merges, acceptable for a drift threshold heuristic).
+   * always repository-relative regardless of cwd (preserving #60).
+   *
+   * Drift is the number of commits reachable from HEAD but not from the atom's
+   * commit that touched the file, on every branch: a walk without a pathspec
+   * does no history simplification, so side-branch commits count even when a
+   * merge kept the other side or a later commit reverted them. `-c` lists a
+   * merge only when its result differs from every parent (for example a
+   * conflict resolution). countCommitsSince applies the same rule to one file.
    */
   async countCommitsSinceBatch(
     queries: readonly DriftQuery[],
@@ -339,9 +370,7 @@ export class GitClient implements IGitClient {
       ...REPO_RELATIVE_DIFF,
       'log',
       `--format=%x1E%H%x1F%P`,
-      '--name-only',
-      '--no-renames',
-      '-c',
+      ...DRIFT_DIFF_ARGS,
       'HEAD',
     ], HISTORY_WALK_MAX_BUFFER);
 

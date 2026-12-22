@@ -85,6 +85,12 @@ export interface IGitClient {
    * commit lists none (no combined diff), as path queries see it.
    */
   getFilesChanged(commitHash: string): Promise<readonly string[]>;
+  /**
+   * Drift for one file: commits since `sinceCommitHash` that touched `path`,
+   * on every branch; a merge counts when its result differs from each parent.
+   * Must agree with `countCommitsSinceBatch` (except for non-ASCII paths, which
+   * git quotes under core.quotePath: see #134).
+   */
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
   /**
    * Batch variant of `countCommitsSince` for staleness drift checks.

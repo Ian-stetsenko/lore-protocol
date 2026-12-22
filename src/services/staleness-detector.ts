@@ -57,7 +57,7 @@ export class StalenessDetector {
       !overrides.signals || overrides.signals.size === 0 || overrides.signals.has(STALE_SIGNAL.DRIFT);
 
     // Precompute all drift counts in one bulk git pass when supported, avoiding
-    // O(atoms * files) serial `git rev-list --count` spawns.
+    // O(atoms * files) serial per-file `countCommitsSince` spawns.
     let batchDriftCounts: ReadonlyMap<string, number> | null = null;
     if (shouldCheckDrift && this.gitClient.countCommitsSinceBatch) {
       const queries: DriftQuery[] = [];

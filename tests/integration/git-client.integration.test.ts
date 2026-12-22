@@ -409,6 +409,12 @@ describe('GitClient under diff.relative = true, run from a subdirectory', () => 
     expect(counts.get(driftQueryKey(ids.atom, 'other/b.ts'))).toBe(1);
   });
 
+  it('countCommitsSince counts a path outside cwd', async () => {
+    const client = new GitClient(join(relRoot, 'pkg'));
+
+    expect(await client.countCommitsSince('other/b.ts', ids.atom)).toBe(1);
+  });
+
   it('hasStagedChanges sees a staged file outside cwd', async () => {
     const client = new GitClient(join(relRoot, 'pkg'));
     writeFileSync(join(relRoot, 'other', 'b.ts'), 'changed\n');
@@ -424,5 +430,89 @@ describe('GitClient under diff.relative = true, run from a subdirectory', () => 
     const client = new GitClient(join(relRoot, 'pkg'));
 
     await expect(client.log(['--not-a-real-option'])).rejects.toThrow(/^git log failed/);
+  });
+});
+
+describe('GitClient drift counts agree on a five-scenario merge history (#124)', () => {
+  let scenarioRoot: string;
+  let atomHash: string;
+  const expectedDrift: Record<string, number> = {
+    'ours.txt': 2, // side change, merge kept main's version
+    'theirs.txt': 2, // side change, merge took the side's version
+    'same.txt': 2, // identical change on both branches
+    'revert.txt': 2, // change then revert on the side branch
+    'mixed.txt': 3, // both branches change it, merge resolves to a third version
+  };
+  const files = Object.keys(expectedDrift);
+
+  function sgit(...args: string[]): string {
+    return execFileSync('git', args, { cwd: scenarioRoot, env, encoding: 'utf-8' });
+  }
+
+  function writeFiles(contents: Record<string, string>): void {
+    for (const [file, content] of Object.entries(contents)) {
+      writeFileSync(join(scenarioRoot, file), `${content}\n`);
+    }
+  }
+
+  function commitAll(message: string): void {
+    sgit('add', '-A');
+    sgit('commit', '-q', '-m', message);
+  }
+
+  beforeAll(() => {
+    scenarioRoot = mkdtempSync(join(tmpdir(), 'lore-git-drift-'));
+    sgit('init', '-q', '-b', 'main');
+    writeFiles(Object.fromEntries(files.map((file) => [file, 'base'])));
+    commitAll('chore: base');
+    atomHash = sgit('rev-parse', 'HEAD').trim();
+
+    sgit('checkout', '-q', '-b', 'side');
+    writeFiles({ 'ours.txt': 'side', 'theirs.txt': 'side', 'same.txt': 'both', 'revert.txt': 'tmp' });
+    commitAll('feat: side changes');
+    writeFiles({ 'revert.txt': 'base', 'mixed.txt': 'side' });
+    commitAll('fix: revert side change, change mixed');
+
+    sgit('checkout', '-q', 'main');
+    writeFiles({ 'ours.txt': 'main', 'theirs.txt': 'main', 'same.txt': 'both', 'mixed.txt': 'main' });
+    commitAll('feat: main changes');
+
+    try {
+      sgit('merge', '-q', '--no-edit', 'side');
+    } catch {
+      // Conflicts are expected; resolve each scenario by hand.
+    }
+    writeFiles({ 'ours.txt': 'main', 'theirs.txt': 'side', 'mixed.txt': 'merged' });
+    commitAll('merge: side into main');
+  });
+
+  afterAll(() => {
+    rmSync(scenarioRoot, { recursive: true, force: true });
+  });
+
+  it('counts the same drift per file in the batch pass and the per-file fallback', async () => {
+    const client = new GitClient(scenarioRoot);
+    const batch = await client.countCommitsSinceBatch(
+      files.map((path) => ({ path, sinceCommitHash: atomHash })),
+    );
+
+    for (const file of files) {
+      const fallback = await client.countCommitsSince(file, atomHash);
+      const batchCount = batch.get(driftQueryKey(atomHash, file));
+      expect({ file, batchCount, fallback }).toEqual({
+        file,
+        batchCount: expectedDrift[file],
+        fallback: expectedDrift[file],
+      });
+    }
+  });
+
+  it('counts the same drift from a subdirectory of the repository', async () => {
+    mkdirSync(join(scenarioRoot, 'nested'), { recursive: true });
+    const fromSubdir = new GitClient(join(scenarioRoot, 'nested'));
+
+    for (const file of files) {
+      expect(await fromSubdir.countCommitsSince(file, atomHash)).toBe(expectedDrift[file]);
+    }
   });
 });

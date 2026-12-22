@@ -117,7 +117,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `PathResolver`, `AtomRepository`, `path-query.ts`, command files, formatters.
 
 #### `src/types/output.ts`
-- **Contains**: `FormattableQueryResult`, `FormattableValidationResult`, `FormattableStalenessResult`, `FormattableTraceResult`, `FormattableDoctorResult`, plus supporting types (`CommitValidationResult`, `ValidationIssue`, `StaleReason`, `StaleAtomReport`, `TraceEdge`, `DoctorCheck`).
+- **Contains**: `OutputDetail` (`'full' | 'compact'`), `FormattableQueryResult` (carries `detail`), `FormattableValidationResult`, `FormattableStalenessResult`, `FormattableTraceResult`, `FormattableDoctorResult`, plus supporting types (`CommitValidationResult`, `ValidationIssue`, `StaleReason`, `StaleAtomReport`, `TraceEdge`, `DoctorCheck`).
 - **Single Responsibility**: Defines the "view model" types that bridge services and formatters. Each formattable type bundles the data a formatter needs.
 - **Dependencies**: `domain.ts`, `query.ts`.
 - **Dependents**: `IOutputFormatter`, `TextFormatter`, `JsonFormatter`, `Validator`, `StalenessDetector`, commands.
@@ -336,14 +336,14 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/formatters/text-formatter.ts`
 - **Contains**: `TextFormatter` class.
-- **Single Responsibility**: Human-readable terminal output with chalk coloring. Formats all result types (queries, validation, staleness, traces, doctor results, success, errors).
+- **Single Responsibility**: Human-readable terminal output with chalk coloring. Formats all result types (queries, validation, staleness, traces, doctor results, success, errors). A query result with `detail: 'compact'` prints each atom's intent where it would print the body.
 - **Dependencies**: `IOutputFormatter`, `output.ts`, `domain.ts`, `chalk`.
 - **Dependents**: `main.ts`.
 - **Key methods**: All `IOutputFormatter` methods.
 
 #### `src/formatters/json-formatter.ts`
 - **Contains**: `JsonFormatter` class.
-- **Single Responsibility**: Machine-readable JSON output. Converts all result types to `lore_version: "1.0"` prefixed JSON with snake_case keys.
+- **Single Responsibility**: Machine-readable JSON output. Converts all result types to `lore_version: "1.0"` prefixed JSON with snake_case keys. For a query result with `detail: 'compact'` it builds the full record, removes the fields in `COMPACT_OMITTED_FIELDS` (`commit`, `author`, `body`, `files_changed`), adds `meta.compact: true` and prints without indentation; `detail: 'full'` output is unchanged.
 - **Dependencies**: `IOutputFormatter`, `output.ts`, `domain.ts`.
 - **Dependents**: `main.ts`.
 - **Key methods**: All `IOutputFormatter` methods.
@@ -353,8 +353,14 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/helpers/path-query.ts`
 - **Contains**: `PathQueryDeps` interface, `PathQueryCommandOptions` interface, `executePathQuery()` function, `addPathQueryOptions()` function.
 - **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `errors.ts`, `trailer-presence.ts`, types.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
+
+#### `src/commands/helpers/output-detail.ts`
+- **Contains**: `createCompactOption()` (a Commander `Option` for `--compact`), `toOutputDetail(compact)`.
+- **Single Responsibility**: One definition of the `--compact` flag and its mapping to `OutputDetail`, shared by every query-result command.
+- **Dependencies**: `commander`, `output.ts`.
+- **Dependents**: `path-query.ts`, `search.ts`, `log.ts`, `why.ts`.
 
 #### `src/commands/helpers/option-parsers.ts`
 - **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers.
@@ -396,17 +402,17 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/why.ts`
 - **Contains**: `registerWhyCommand()` function.
 - **Single Responsibility**: Decision context for a specific line/range. Uses `git blame` to find commits touching those lines, then extracts Lore trailers from each unique blame commit.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `errors.ts`.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `errors.ts`, `merge-options.ts`, `output-detail.ts`.
 
 #### `src/commands/search.ts`
 - **Contains**: `registerSearchCommand()` function, `applySearchFilters()`, `atomHasTrailer()`, `atomMatchesText()`, `buildSearchTargetDescription()` helper functions.
 - **Single Responsibility**: Cross-cutting search across all Lore atoms with filters (confidence, scope-risk, reversibility, has-trailer, author, scope, text, date range).
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IOutputFormatter`, `option-parsers.ts`, types, `constants.ts`.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types, `constants.ts`.
 
 #### `src/commands/log.ts`
 - **Contains**: `registerLogCommand()` function.
 - **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`).
-- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, types.
+- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types.
 
 #### `src/commands/stale.ts`
 - **Contains**: `registerStaleCommand()` function.

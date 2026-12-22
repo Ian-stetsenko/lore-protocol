@@ -9,6 +9,7 @@ import type { FormattableQueryResult } from '../types/output.js';
 import { mergeOptions } from './helpers/merge-options.js';
 import { buildQueryMeta } from './helpers/build-query-meta.js';
 import { parsePositiveInt } from './helpers/option-parsers.js';
+import { createCompactOption, toOutputDetail } from './helpers/output-detail.js';
 
 interface SearchCommandOptions {
   readonly confidence?: string;
@@ -23,6 +24,7 @@ interface SearchCommandOptions {
   readonly limit?: number;
   readonly maxCommits?: number;
   readonly all?: boolean;
+  readonly compact?: boolean;
 }
 
 /**
@@ -53,6 +55,7 @@ export function registerSearchCommand(
     .option('--all', 'Include superseded entries')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
     .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
+    .addOption(createCompactOption())
     .action(async (_options: SearchCommandOptions, command: Command) => {
       const options = mergeOptions<SearchCommandOptions>(command);
       const { atomRepository, supersessionResolver, searchFilter, getFormatter } = deps;
@@ -125,6 +128,7 @@ export function registerSearchCommand(
         result,
         supersessionMap,
         visibleTrailers: 'all',
+        detail: toOutputDetail(options.compact),
       };
 
       const formatter = getFormatter();

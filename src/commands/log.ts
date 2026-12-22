@@ -7,11 +7,13 @@ import type { FormattableQueryResult } from '../types/output.js';
 import { mergeOptions } from './helpers/merge-options.js';
 import { buildQueryMeta } from './helpers/build-query-meta.js';
 import { parsePositiveInt } from './helpers/option-parsers.js';
+import { createCompactOption, toOutputDetail } from './helpers/output-detail.js';
 
 interface LogCommandOptions {
   readonly limit?: number;
   readonly maxCommits?: number;
   readonly since?: string;
+  readonly compact?: boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ export function registerLogCommand(
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
     .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
     .option('--since <date>', 'Only consider commits after this date')
+    .addOption(createCompactOption())
     .action(async (paths: string[], _options: LogCommandOptions, command: Command) => {
       const options = mergeOptions<LogCommandOptions>(command);
       const { atomRepository, supersessionResolver, getFormatter } = deps;
@@ -91,6 +94,7 @@ export function registerLogCommand(
         result,
         supersessionMap,
         visibleTrailers: 'all',
+        detail: toOutputDetail(options.compact),
       };
 
       const formatter = getFormatter();

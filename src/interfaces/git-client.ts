@@ -33,6 +33,9 @@ export interface CommitOptions {
  */
 export const GIT_FOLLOW_ARG = '--follow';
 
+/** Object type of a path in the HEAD tree. */
+export type HeadObjectType = 'blob' | 'tree' | 'commit';
+
 export interface DriftQuery {
   readonly path: string;
   readonly sinceCommitHash: string;
@@ -113,4 +116,12 @@ export interface IGitClient {
    * `diff.relative = true`). Same result from any subdirectory.
    */
   listHeadFiles(): Promise<ReadonlySet<string>>;
+  /**
+   * Object type of `path` in the HEAD tree: 'blob' for a file, 'tree' for a
+   * directory, 'commit' for a submodule. git resolves the path as a pathspec
+   * (relative to cwd, or absolute, through symlinks, with either separator on
+   * Windows). null when HEAD has no such path (deleted, renamed away, unborn
+   * HEAD, outside the repository).
+   */
+  getHeadPathType(path: string): Promise<HeadObjectType | null>;
 }

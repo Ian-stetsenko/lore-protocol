@@ -142,6 +142,7 @@ async function main(): Promise<void> {
     atomRepository,
     supersessionResolver,
     pathResolver,
+    gitClient,
     getFormatter,
     config,
   };

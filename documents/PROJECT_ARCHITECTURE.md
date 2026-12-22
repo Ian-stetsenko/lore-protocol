@@ -125,7 +125,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 ### Interfaces Layer
 
 #### `src/interfaces/git-client.ts`
-- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets).
+- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `HeadObjectType` (`'blob' | 'tree' | 'commit'`), `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets).
 - **Single Responsibility**: Defines the contract for all git operations the application needs.
 - **Dependencies**: None.
 - **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
@@ -213,9 +213,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/path-resolver.ts`
 - **Contains**: `PathResolver` class.
 - **Single Responsibility**: Classifies a CLI target string (e.g., `src/auth.ts:45-80`) into a `QueryTarget` and converts it to git log or git blame arguments.
-- **Dependencies**: `query.ts`.
+- **Dependencies**: `query.ts`, `interfaces/git-client.ts` (`GIT_FOLLOW_ARG`), `errors.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `stale`, `why`), `main.ts`.
-- **Key methods**: `parseTarget()`, `toGitLogArgs()`, `toGitBlameArgs()`.
+- **Key methods**: `parseTarget()`, `toGitLogArgs()`, `toGitBlameArgs()`; module function `unfollowableTargetError(raw, kind)`.
+- **`toGitLogArgs(target, { followRenames })`**: stays pure. A file becomes `['--follow', '--', path]` (`GIT_FOLLOW_ARG` from `interfaces/git-client.ts`); a directory or glob throws `LoreError` (exit 1) from `unfollowableTargetError(raw, 'directory' | 'glob')`, because git follows only a single file; a line range is unchanged (`-L` already follows renames). A directory written without a trailing slash still classifies as a file here; see `follow-renames.ts`.
 
 #### `src/services/lore-id-generator.ts`
 - **Contains**: `LoreIdGenerator` class.
@@ -314,9 +315,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `GitClient` class.
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
 - **`log()` with `--follow`** (`GIT_FOLLOW_ARG`, detected among the options before `--` by `hasGitFlag()`, as `-L` is): git applies `--grep` and `--author` before `--follow` tracks a rename, so a rename commit they drop hides the file's earlier names. `logFollowingRenames()` therefore walks hashes only (`git log --follow --format=%H` with the walk args such as `--since` and the pathspec), then reads the commits with `git log --no-walk=unsorted --format=<LOG_FORMAT> <commit filters> <hashes>`, so git still applies the message pre-filters and `--author`, in walk order; `--max-count` is applied to the result. `--follow` and `-L` cannot be re-run with `--full-diff`, so their changed files are listed by hash. Both by-hash passes run 500 hashes per call (`NO_WALK_HASH_CHUNK`) to stay under the Windows command-line limit.
-- **Dependencies**: `IGitClient`, `IGitConfigReader`, `errors.ts`, Node.js `child_process`.
+- **Dependencies**: `IGitClient` (and `GIT_FOLLOW_ARG`, `driftQueryKey` from `interfaces/git-client.ts`), `IGitConfigReader`, `errors.ts`, Node.js `child_process`.
 - **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient` or `IGitConfigReader`).
-- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `getConfig()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
+- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `getConfig()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them), `getHeadPathType()` (`git ls-tree HEAD -- :(literal)<path>`: git resolves the path like the later `git log -- <path>`, relative, absolute, through symlinks; `.`/`..` are trees; null when HEAD lacks the path).
 - **Drift rule**: `countCommitsSinceBatch()` (one `git log -c --name-only` pass over HEAD) and its per-file fallback `countCommitsSince()` (`git log --full-history -c --name-only <atom>..HEAD -- :(top)<path>`) count the same thing: commits since the atom that touched the file, on every branch, with a merge counted only when its result differs from each parent. Plain `rev-list --count -- <path>` is not equivalent: its TREESAME pruning drops side-branch changes a merge discarded or a later commit reverted ([#124](https://github.com/Ian-stetsenko/lore-protocol/issues/124)). Both pass the same `DRIFT_DIFF_ARGS`; only the fallback adds `--full-history`, because only it has a pathspec. Known gap: non-ASCII paths, which git quotes under `core.quotePath`, can still disagree (batch 2, fallback 0); see [#134](https://github.com/Ian-stetsenko/lore-protocol/issues/134).
 
 #### `src/services/terminal-prompt.ts`
@@ -389,9 +390,15 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/helpers/path-query.ts`
 - **Contains**: `PathQueryDeps` interface, `PathQueryCommandOptions` interface, `executePathQuery()` function, `addPathQueryOptions()` function.
-- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
+- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work. `--follow-renames` (issue #108) travels in the git args (`--follow`), not in `PathQueryOptions`; `planQuery()` rejects it with `--scope` and resolves the file target through `resolveFollowRenamesArgs()` before any git walk starts. The target/scope query and the superseding-atom walk then run together under one `Promise.all`, so a failing query never leaves the walk's rejection unhandled.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IGitClient` (`getHeadPathType` only), `IOutputFormatter`, `LoreConfig`, `follow-renames.ts`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
+
+#### `src/commands/helpers/follow-renames.ts`
+- **Contains**: `FollowRenamesDeps` interface, `resolveFollowRenamesArgs()` function.
+- **Single Responsibility**: Turns a parsed `--follow-renames` target into git log arguments: `PathResolver.toGitLogArgs(target, { followRenames: true })`, then, for a file target, asks HEAD (`IGitClient.getHeadPathType`) and rejects a `tree` with the directory error, since `src/services` without a trailing slash classifies as a file. A path HEAD lacks (an earlier name) is followed.
+- **Dependencies**: `PathResolver` (`toGitLogArgs`, `unfollowableTargetError`), `IGitClient` (`getHeadPathType`), `query.ts`.
+- **Dependents**: `path-query.ts`.
 
 #### `src/commands/helpers/output-detail.ts`
 - **Contains**: `createCompactOption()` (a Commander `Option` for `--compact`), `toOutputDetail(compact)`.

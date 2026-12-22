@@ -8,7 +8,7 @@ import { registerRejectedCommand } from '../../../../src/commands/rejected.js';
 import { registerDirectivesCommand } from '../../../../src/commands/directives.js';
 import { registerTestedCommand } from '../../../../src/commands/tested.js';
 import { DEFAULT_CONFIG } from '../../../../src/types/config.js';
-import { LoreError } from '../../../../src/util/errors.js';
+import { GitError, LoreError } from '../../../../src/util/errors.js';
 
 /**
  * The five path commands (plus the `coverage` alias) take an optional
@@ -34,6 +34,7 @@ interface Harness {
   readonly findByTarget: ReturnType<typeof vi.fn>;
   readonly formatQueryResult: ReturnType<typeof vi.fn>;
   readonly findSupersedingAtoms: ReturnType<typeof vi.fn>;
+  readonly deps: PathQueryDeps;
 }
 
 function buildHarness(register: Register): Harness {
@@ -65,7 +66,7 @@ function buildHarness(register: Register): Harness {
   const program = new Command();
   program.exitOverride();
   register(program, deps);
-  return { program, findByScope, findByTarget, findSupersedingAtoms, formatQueryResult };
+  return { program, findByScope, findByTarget, findSupersedingAtoms, formatQueryResult, deps };
 }
 
 describe.each(COMMANDS)('lore %s [target]', (name, register) => {
@@ -108,6 +109,29 @@ describe.each(COMMANDS)('lore %s [target]', (name, register) => {
     expect(harness.findByTarget).toHaveBeenCalledTimes(1);
     finishQuery();
     await run;
+  });
+
+  it('should surface a failing target query without leaving the superseding walk unhandled', async () => {
+    const harness = buildHarness(register);
+    harness.findByTarget.mockRejectedValue(new GitError('git log failed: not a git repository'));
+    // A plain function, not a vi.fn: a spy records settled results and so
+    // would handle the rejection itself.
+    (harness.deps.atomRepository as unknown as { findSupersedingAtoms: () => Promise<never> })
+      .findSupersedingAtoms = () => Promise.reject(new GitError('git log failed: not a git repository'));
+    const onUnhandled = vi.fn();
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const error = await harness.program
+        .parseAsync(['node', 'lore', name, 'src/'])
+        .catch((e: unknown) => e);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      expect(error).toBeInstanceOf(GitError);
+      expect(onUnhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('should exit 1 when neither a target nor --scope is given', async () => {

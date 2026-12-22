@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PathResolver } from '../../../src/services/path-resolver.js';
+import { LoreError } from '../../../src/util/errors.js';
 
 describe('PathResolver', () => {
   const resolver = new PathResolver();
@@ -174,6 +175,45 @@ describe('PathResolver', () => {
       const target = resolver.parseTarget('src/main.ts:42');
       const args = resolver.toGitLogArgs(target);
       expect(args).toEqual(['-L', '42,42:src/main.ts']);
+    });
+  });
+
+  describe('toGitLogArgs with followRenames', () => {
+    it.each([
+      ['src/main.ts', ['--follow', '--', 'src/main.ts']],
+      ['src/services', ['--follow', '--', 'src/services']],
+      ['src/main.ts:10-20', ['-L', '10,20:src/main.ts']],
+      ['src/main.ts:42', ['-L', '42,42:src/main.ts']],
+    ])('maps %s to %j', (raw, expected) => {
+      expect(resolver.toGitLogArgs(resolver.parseTarget(raw), { followRenames: true })).toEqual(expected);
+    });
+
+    it.each([
+      ['src/', 'a directory'],
+      ['**/*.ts', 'a glob pattern'],
+      ['src/file?.ts', 'a glob pattern'],
+    ])('rejects %s as %s with exit code 1', (raw, kind) => {
+      const target = resolver.parseTarget(raw);
+
+      let thrown: unknown;
+      try {
+        resolver.toGitLogArgs(target, { followRenames: true });
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(LoreError);
+      expect((thrown as LoreError).exitCode).toBe(1);
+      expect((thrown as LoreError).message).toBe(
+        `--follow-renames needs one file; "${raw}" is ${kind}. git can only follow renames of a single file.`,
+      );
+    });
+
+    it('leaves every target type unchanged when followRenames is false', () => {
+      for (const raw of ['src/main.ts', 'src/', '**/*.ts']) {
+        const target = resolver.parseTarget(raw);
+        expect(resolver.toGitLogArgs(target, { followRenames: false })).toEqual(resolver.toGitLogArgs(target));
+      }
     });
   });
 

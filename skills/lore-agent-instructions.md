@@ -25,7 +25,7 @@ lore directives <path> --json
 lore context <path> --json
 ```
 
-`<path>` is the file or directory you are about to modify. Use `--json` for structured output. `--only` keeps the listed trailers (plus any custom trailers such as `Co-Authored-By`) and drops atoms that carry none of them; `--compact` leaves out each atom's commit, author, body and changed files and prints the JSON on one line.
+`<path>` is the file or directory you are about to modify. Use `--json` for structured output. `--only` keeps the listed trailers (plus any custom trailers such as `Co-Authored-By`) and drops atoms that carry none of them; `--compact` leaves out each atom's commit, author, body and changed files and prints the JSON on one line. If the file was renamed, add `--follow-renames` (one file only) to also see atoms recorded under its earlier names.
 
 ### How to Interpret Results
 

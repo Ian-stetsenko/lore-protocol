@@ -182,6 +182,18 @@ describe.skipIf(process.platform === 'win32')('commit-msg hook parses the messag
       expect(lastMessage()).toBe(VALID_MESSAGE.trim());
     });
 
+    it('accepts commit --amend -v with GIT_EDITOR=: exported: the scissors pair is cut regardless of the editor', () => {
+      stageChange();
+      const result = spawnSync('git', ['commit', '-q', '--amend', '-v'], {
+        cwd: repo,
+        env: { ...env, GIT_EDITOR: ':' },
+        encoding: 'utf-8',
+      });
+      expect(result.status).toBe(0);
+      expect(`${result.stdout}${result.stderr}`).toContain('1 commits checked, all valid');
+      expect(lastMessage()).toBe(VALID_MESSAGE.trim());
+    });
+
     it('accepts git commit -m with a # line, which git keeps in the stored message', () => {
       stageChange();
       git(['commit', '-q', '-m', 'feat: from -m\n\n# a note git keeps\nLore-id: abcd1237']);

@@ -152,6 +152,19 @@ describe('PendingCommitMessageParser', () => {
       expect(commit.body).toBe('Lore-id: abcd1234');
     });
 
+    it('cuts and strips comments with GIT_EDITOR=":" too, as for an exported GIT_EDITOR=: and commit --amend -v', () => {
+      const commit = parser.parse(`feat: x\n\nLore-id: abcd1234\n${gitTemplate()}${verboseTail()}`, NO_EDITOR);
+      expect(commit.body).toBe('Lore-id: abcd1234');
+      expect(commit.trailers).toBe('Lore-id: abcd1234');
+    });
+
+    it('does not cut at a CRLF scissors line, because git only cuts at one ending in a bare LF', () => {
+      const crlf = `feat: x\n\nLore-id: abcd1234\n${gitTemplate()}${verboseTail()}`.replace(/\n/g, '\r\n');
+      const commit = parser.parse(crlf, EDITOR);
+      expect(commit.body).toContain('diff --git a/f b/f');
+      expect(commit.trailers).toBe('');
+    });
+
     it('keeps a scissors line in a -m message, as git does without -v', () => {
       const commit = parser.parse(`feat: x\n\n# ${SCISSORS}\nafter\n`, NO_EDITOR);
       expect(commit.body).toBe(`# ${SCISSORS}\nafter`);

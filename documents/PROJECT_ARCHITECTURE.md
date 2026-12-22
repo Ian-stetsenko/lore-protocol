@@ -229,11 +229,11 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/services/supersession-resolver.ts`
 - **Contains**: `SupersessionResolver` class.
-- **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and resolves transitive supersession chains.
+- **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and by whom. It reads direct `Supersedes` edges only: in a chain C → B → A, B's own edge retires A and C's retires B, so each atom reports its immediate superseder. The former transitive walk was removed because it could only reach ids the direct edges had already marked ([#136](https://github.com/Ian-stetsenko/lore-protocol/issues/136)).
 - **Dependencies**: `domain.ts`, `constants.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `why`), `main.ts`.
 - **Key methods**: `resolve()`, `filterActive()`.
-- **Tie rule**: when several atoms supersede the same id, `resolve()` sorts the edge atoms by author date, then Lore-id, and keeps the first superseder in both the direct and the transitive pass, so `supersededBy` is the same whatever the input order or the split between `atoms` and `supersedingAtoms` ([#123](https://github.com/Ian-stetsenko/lore-protocol/issues/123)).
+- **Tie rule**: when several atoms supersede the same id, `resolve()` sorts the edge atoms by author date, then Lore-id, and keeps the first superseder, so `supersededBy` is the same whatever the input order or the split between `atoms` and `supersedingAtoms` ([#123](https://github.com/Ian-stetsenko/lore-protocol/issues/123)).
 
 #### `src/services/staleness-detector.ts`
 - **Contains**: `StalenessDetector` class.
@@ -583,7 +583,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 ### S -- Single Responsibility Principle
 
 **Followed well:**
-- Every service class has a clear, single responsibility. `TrailerParser` only parses/serializes. `PathResolver` only resolves targets. `LoreIdGenerator` only generates IDs. `SupersessionResolver` only computes supersession chains.
+- Every service class has a clear, single responsibility. `TrailerParser` only parses/serializes. `PathResolver` only resolves targets. `LoreIdGenerator` only generates IDs. `SupersessionResolver` only computes supersession status.
 - The `CommitBuilder` separates validation (`validate()`) from message construction (`build()`), but both relate to the single responsibility of "preparing a commit message."
 - Commands are thin controllers. Business logic is in services.
 - The `path-query.ts` helper eliminates duplication across five commands by extracting the shared pipeline.
@@ -1077,7 +1077,7 @@ tests/
 - `TrailerParser` -- parse, serialize, roundtrip, containsLoreTrailers, extractTrailerBlock.
 - `PathResolver` -- target parsing (file, line-range, directory, glob), toGitLogArgs, toGitBlameArgs.
 - `LoreIdGenerator` -- generates valid 8-char hex, randomness.
-- `SupersessionResolver` -- direct supersession, transitive chains, filterActive.
+- `SupersessionResolver` -- direct supersession, chains (immediate superseder per link), order independence, filterActive.
 - `CommitBuilder` -- build message structure, validate rules.
 - `SquashMerger` -- trailer merging, enum conservatism, body concatenation, external-only references.
 - `StalenessDetector` -- age, drift, low-confidence, expired hints, orphaned dependencies.

@@ -160,3 +160,26 @@ fn config_diff_accepts_camel_case_keys_and_detects_changed_values() {
     assert!(diff.missing.contains(&"[stale] section".to_owned()));
     assert_eq!(diff.customized, vec!["validation.intent_max_length"]);
 }
+
+#[test]
+fn config_diff_lists_missing_options_in_default_config_order() {
+    let parsed: Table = toml::from_str("[hooks]\nallow_fixup = false\n").expect("toml");
+
+    let diff = find_config_diff(&parsed);
+
+    assert_eq!(
+        diff.missing,
+        vec![
+            "[protocol] section",
+            "[trailers] section",
+            "[validation] section",
+            "[stale] section",
+            "[output] section",
+            "[follow] section",
+            "[cli] section",
+            "hooks.skip_authors",
+            "hooks.skip_patterns",
+        ]
+    );
+    assert_eq!(diff.customized, vec!["hooks.allow_fixup"]);
+}

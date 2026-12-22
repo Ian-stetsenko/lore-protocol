@@ -144,6 +144,88 @@ impl Repo {
         self.head()
     }
 
+    /// Run git with extra environment variables on top of the hermetic
+    /// ones (recent fixed date); returns stdout.
+    pub fn git_env(&self, args: &[&str], extra: &[(&str, &str)]) -> String {
+        let output = self.git_output_env(args, extra, None);
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Run git with `input` on stdin; returns stdout.
+    pub fn git_input(&self, args: &[&str], input: &str) -> String {
+        let output = self.git_output_env(args, &[], Some(input));
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Run git without asserting success (for an expected failure such as a
+    /// conflicting merge); returns the raw output.
+    pub fn git_output(&self, args: &[&str]) -> std::process::Output {
+        self.git_output_env(args, &[], None)
+    }
+
+    /// Run git with extra environment variables and optional stdin, without
+    /// asserting success.
+    pub fn git_output_env(
+        &self,
+        args: &[&str],
+        extra: &[(&str, &str)],
+        input: Option<&str>,
+    ) -> std::process::Output {
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let mut cmd = Proc::new("git");
+        cmd.args(args)
+            .current_dir(self.path())
+            .envs(self.env())
+            .envs(extra.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        let mut child = cmd.spawn().expect("git runs");
+        if let Some(input) = input {
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(input.as_bytes())
+                .expect("write git stdin");
+        }
+        child.wait_with_output().expect("git finishes")
+    }
+
+    /// Write each `(file, content)` exactly, stage everything and commit with
+    /// `message`. Returns the new HEAD hash.
+    pub fn commit_files(&self, files: &[(&str, &str)], message: &str) -> String {
+        for (file, content) in files {
+            self.write(file, content);
+        }
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+        self.head()
+    }
+
+    /// The directory holding this repository's global gitconfig, outside the
+    /// work tree (a place for scratch files tests must not commit).
+    pub fn scratch_dir(&self) -> &Path {
+        self.config_home.path()
+    }
+
     pub fn head(&self) -> String {
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }

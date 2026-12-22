@@ -487,9 +487,8 @@ fn doctor_reports_the_commit_msg_hook_state() {
     );
 }
 
-/// TS crashes here (an unhandled rejection from the never-awaited
-/// superseding-atom walk: exit 1 and a Node stack trace); Rust reports the
-/// git error. Listed under "Failing path queries" in `rust/README.md`.
+/// Both CLIs report the git error (TS crashed on an unhandled rejection
+/// here before v0.10.0; the parity suite now covers it too).
 #[test]
 fn a_path_query_on_an_unborn_head_reports_the_git_error_with_exit_2() {
     let repo = Repo::new();

@@ -772,3 +772,95 @@ mod rule_10_reference_existence {
         assert!(matches!(result, Err(crate::util::LoreError::Git(_))));
     }
 }
+
+// ---------------------------------------------------------------------------
+// describe('Rule 11: decision trailers on a commit that changes no files')
+// ---------------------------------------------------------------------------
+mod rule_11_empty_commit_trailers {
+    use super::*;
+
+    const EMPTY_COMMIT_MESSAGE: &str = "Commit changes no files, so path queries (context, constraints, rejected, directives) never show its Constraint (2), Rejected (1). Put them on a commit that changes the files they apply to; keep empty commits for Supersedes.";
+
+    const DECISIONS: &str =
+        "Lore-id: a1b2c3d4\nConstraint: a\nConstraint: b\nRejected: x | y\nSupersedes: aabbccdd";
+
+    fn decision_commit(files: &[&str]) -> RawCommit {
+        raw_commit().trailers(DECISIONS).files(files).build()
+    }
+
+    fn empty_commit_issues(results: &[CommitValidationResult]) -> Vec<&ValidationIssue> {
+        filter(&results[0], "empty-commit-trailers")
+    }
+
+    /// The referenced id exists, so only rule 11 can warn.
+    fn harness() -> Harness {
+        let h = Harness::new();
+        h.git.set_log_result(vec![raw_commit()
+            .hash("aabbccdd00000000000000000000000000000000")
+            .trailers("Lore-id: aabbccdd")
+            .build()]);
+        h
+    }
+
+    #[test]
+    fn warns_with_the_shared_message_when_the_commit_changes_no_files() {
+        let results = harness().validate(&[decision_commit(&[])]);
+
+        assert_eq!(
+            empty_commit_issues(&results),
+            vec![&ValidationIssue::warning(
+                "empty-commit-trailers",
+                EMPTY_COMMIT_MESSAGE
+            )]
+        );
+        assert!(results[0].valid);
+    }
+
+    #[test]
+    fn does_not_warn_when_the_commit_changes_files() {
+        let results = harness().validate(&[decision_commit(&["src/app.ts"])]);
+
+        assert!(empty_commit_issues(&results).is_empty());
+    }
+
+    #[test]
+    fn never_warns_when_the_file_list_is_not_known() {
+        let h = harness();
+        let repo = AtomRepository::new(&h.git, &PARSER, vec![]);
+        let validator = Validator::new(&PARSER, &repo, &h.config);
+
+        let results = validator
+            .validate_with(
+                &[decision_commit(&[])],
+                ValidatorOptions { files_known: false },
+            )
+            .unwrap();
+
+        assert!(empty_commit_issues(&results).is_empty());
+    }
+
+    #[test]
+    fn never_warns_on_a_merge_commit() {
+        let merge = raw_commit()
+            .trailers(DECISIONS)
+            .files(&[])
+            .merge(true)
+            .build();
+
+        let results = harness().validate(&[merge]);
+
+        assert!(empty_commit_issues(&results).is_empty());
+    }
+
+    #[test]
+    fn does_not_warn_on_an_empty_commit_that_only_carries_supersedes() {
+        let commit = raw_commit()
+            .trailers("Lore-id: a1b2c3d4\nSupersedes: aabbccdd")
+            .files(&[])
+            .build();
+
+        let results = harness().validate(&[commit]);
+
+        assert!(empty_commit_issues(&results).is_empty());
+    }
+}

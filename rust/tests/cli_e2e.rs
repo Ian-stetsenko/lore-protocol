@@ -1720,6 +1720,7 @@ fn doctor_reports_checks_and_summary() {
             "Reference resolution (related)",
             "Superseded dependencies",
             "Commit-msg hook",
+            "Orphaned atoms",
         ]
     );
     assert_eq!(checks[0]["status"], "warning");

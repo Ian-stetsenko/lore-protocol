@@ -294,3 +294,47 @@ fn non_ascii_digits_are_not_a_line_number() {
     assert_eq!(result.target_type, TargetType::File);
     assert_eq!(result.line_start, None);
 }
+
+// ---- toGitLogArgs with followRenames ------------------------------------------
+
+mod follow_renames {
+    use super::*;
+
+    #[test]
+    fn maps_files_and_line_ranges() {
+        let resolver = PathResolver::new();
+        for (raw, expected) in [
+            ("src/main.ts", vec!["--follow", "--", "src/main.ts"]),
+            ("src/services", vec!["--follow", "--", "src/services"]),
+            ("src/main.ts:10-20", vec!["-L", "10,20:src/main.ts"]),
+            ("src/main.ts:42", vec!["-L", "42,42:src/main.ts"]),
+        ] {
+            assert_eq!(
+                resolver
+                    .to_follow_git_log_args(&resolver.parse_target(raw))
+                    .unwrap(),
+                expected,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_directories_and_globs_with_exit_code_1() {
+        let resolver = PathResolver::new();
+        for (raw, kind) in [
+            ("src/", "a directory"),
+            ("**/*.ts", "a glob pattern"),
+            ("src/file?.ts", "a glob pattern"),
+        ] {
+            let err = resolver
+                .to_follow_git_log_args(&resolver.parse_target(raw))
+                .unwrap_err();
+            assert_eq!(err.exit_code(), 1);
+            assert_eq!(
+                err.to_string(),
+                format!("--follow-renames needs one file; \"{raw}\" is {kind}. git can only follow renames of a single file.")
+            );
+        }
+    }
+}

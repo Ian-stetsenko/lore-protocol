@@ -18,6 +18,16 @@ fn make_atom(lore_id: &str, supersedes: &[&str]) -> LoreAtom {
         .build()
 }
 
+fn by(id: &str) -> SupersessionStatus {
+    SupersessionStatus::superseded_by(id.to_owned())
+}
+
+fn dated(lore_id: &str, supersedes: &[&str], when: &str) -> LoreAtom {
+    let mut atom = make_atom(lore_id, supersedes);
+    atom.date = crate::test_support::date(when);
+    atom
+}
+
 fn resolver() -> SupersessionResolver {
     SupersessionResolver::new()
 }
@@ -87,7 +97,7 @@ fn should_handle_multiple_atoms_superseded_by_one() {
 }
 
 #[test]
-fn should_handle_transitive_chains_a_supersedes_b_b_supersedes_c() {
+fn should_report_each_atoms_immediate_superseder_in_a_chain() {
     let atoms = [
         make_atom("aaaa1111", &["bbbb2222"]),
         make_atom("bbbb2222", &["cccc3333"]),
@@ -96,9 +106,34 @@ fn should_handle_transitive_chains_a_supersedes_b_b_supersedes_c() {
 
     let result = resolver().resolve(&atoms);
 
-    assert!(!status(&result, "aaaa1111").superseded);
-    assert!(status(&result, "bbbb2222").superseded);
-    assert!(status(&result, "cccc3333").superseded);
+    assert_eq!(status(&result, "aaaa1111"), &SupersessionStatus::active());
+    assert_eq!(status(&result, "bbbb2222"), &by("aaaa1111"));
+    assert_eq!(status(&result, "cccc3333"), &by("bbbb2222"));
+}
+
+#[test]
+fn should_report_the_same_chain_whatever_the_input_order() {
+    let atoms = [
+        make_atom("cccc3333", &[]),
+        make_atom("aaaa1111", &["bbbb2222"]),
+        make_atom("bbbb2222", &["cccc3333"]),
+    ];
+
+    let result = resolver().resolve(&atoms);
+
+    assert_eq!(status(&result, "aaaa1111"), &SupersessionStatus::active());
+    assert_eq!(status(&result, "bbbb2222"), &by("aaaa1111"));
+    assert_eq!(status(&result, "cccc3333"), &by("bbbb2222"));
+}
+
+#[test]
+fn should_not_retire_the_tail_of_a_chain_whose_middle_link_is_in_neither_input() {
+    let atoms = [make_atom("cccc3333", &[])];
+    let superseding = [make_atom("aaaa1111", &["bbbb2222"])];
+
+    let result = resolver().resolve_with(&atoms, Some(&superseding));
+
+    assert_eq!(status(&result, "cccc3333"), &SupersessionStatus::active());
 }
 
 #[test]
@@ -186,10 +221,11 @@ fn should_handle_diamond_supersession_pattern() {
 
     let result = resolver().resolve(&atoms);
 
-    assert!(!status(&result, "aaaa1111").superseded);
-    assert!(status(&result, "bbbb2222").superseded);
-    assert!(status(&result, "cccc3333").superseded);
-    assert!(status(&result, "dddd4444").superseded);
+    assert_eq!(status(&result, "aaaa1111"), &SupersessionStatus::active());
+    assert_eq!(status(&result, "bbbb2222"), &by("aaaa1111"));
+    assert_eq!(status(&result, "cccc3333"), &by("aaaa1111"));
+    // Same date: the lower Lore-id of the two direct superseders wins.
+    assert_eq!(status(&result, "dddd4444"), &by("bbbb2222"));
 }
 
 #[test]
@@ -337,4 +373,83 @@ fn filter_active_should_handle_empty_atom_list() {
     let active = resolver().filter_active(&[], &supersession_map);
 
     assert_eq!(active.len(), 0);
+}
+
+// ---- several superseders of one atom (#123) -----------------------------------
+
+mod several_superseders {
+    use super::*;
+
+    fn target() -> LoreAtom {
+        dated("aaaaaaaa", &[], "2026-01-10T10:00:00Z")
+    }
+    fn earlier() -> LoreAtom {
+        dated("11111111", &["aaaaaaaa"], "2026-02-10T10:00:00Z")
+    }
+    fn later() -> LoreAtom {
+        dated("22222222", &["aaaaaaaa"], "2026-03-10T10:00:00Z")
+    }
+
+    fn permutations(items: Vec<LoreAtom>) -> Vec<Vec<LoreAtom>> {
+        if items.len() <= 1 {
+            return vec![items];
+        }
+        let mut out = Vec::new();
+        for index in 0..items.len() {
+            let mut rest = items.clone();
+            let item = rest.remove(index);
+            for mut tail in permutations(rest) {
+                tail.insert(0, item.clone());
+                out.push(tail);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn reports_the_earliest_superseder_for_every_input_order() {
+        for order in permutations(vec![target(), earlier(), later()]) {
+            let result = resolver().resolve(&order);
+            assert_eq!(status(&result, "aaaaaaaa"), &by("11111111"));
+        }
+    }
+
+    #[test]
+    fn reports_the_earliest_superseder_for_every_split_between_the_two_lists() {
+        let splits: Vec<(Vec<LoreAtom>, Vec<LoreAtom>)> = vec![
+            (vec![target(), earlier(), later()], vec![]),
+            (vec![later(), target()], vec![earlier()]),
+            (vec![target(), earlier()], vec![later()]),
+            (vec![target()], vec![later(), earlier()]),
+            (vec![target()], vec![earlier(), later()]),
+            (vec![later(), earlier(), target()], vec![later(), earlier()]),
+        ];
+        for (atoms, superseding) in splits {
+            let result = resolver().resolve_with(&atoms, Some(&superseding));
+            assert_eq!(status(&result, "aaaaaaaa"), &by("11111111"));
+        }
+    }
+
+    #[test]
+    fn breaks_a_date_tie_by_lore_id() {
+        let same = "2026-02-10T10:00:00Z";
+        let low = dated("0000beef", &["aaaaaaaa"], same);
+        let high = dated("ffff0000", &["aaaaaaaa"], same);
+        for order in permutations(vec![target(), low, high]) {
+            let result = resolver().resolve(&order);
+            assert_eq!(status(&result, "aaaaaaaa"), &by("0000beef"));
+        }
+    }
+
+    #[test]
+    fn keeps_the_earliest_superseder_at_each_link_of_a_chain() {
+        let middle_old = dated("b0000001", &["aaaaaaaa"], "2026-02-01T00:00:00Z");
+        let head_old = dated("c0000001", &["b0000001"], "2026-02-05T00:00:00Z");
+        let head_new = dated("c0000002", &["b0000001"], "2026-04-01T00:00:00Z");
+        for order in permutations(vec![target(), middle_old, head_old, head_new]) {
+            let result = resolver().resolve(&order);
+            assert_eq!(status(&result, "aaaaaaaa"), &by("b0000001"));
+            assert_eq!(status(&result, "b0000001"), &by("c0000001"));
+        }
+    }
 }

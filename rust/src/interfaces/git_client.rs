@@ -1,6 +1,6 @@
 //! Port for all git interaction.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::util::Result;
 
@@ -18,7 +18,12 @@ pub struct RawCommit {
     /// Raw trailer block (`%(trailers:only,unfold)`).
     pub trailers: String,
     /// Files changed in this commit, collected in bulk by `GitClient::log`.
+    /// A merge commit lists none.
     pub files_changed: Vec<String>,
+    /// The commit has more than one parent. `GitClient::log` always sets it;
+    /// a source that cannot know (a pending commit in the commit-msg hook)
+    /// leaves it `false`.
+    pub is_merge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,37 @@ pub struct CommitResult {
 pub struct CommitOptions {
     pub amend: bool,
     pub no_edit: bool,
+    /// Pass `--allow-empty`: record a commit that changes no files
+    /// (decision-only / retirement).
+    pub allow_empty: bool,
+}
+
+/// git log's rename-following flag. Callers put it in [`GitClient::log`]
+/// args (the path resolver does for `--follow-renames`); only the git
+/// client interprets it.
+pub const GIT_FOLLOW_ARG: &str = "--follow";
+
+/// Object type of a path in the HEAD tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadObjectType {
+    /// A file.
+    Blob,
+    /// A directory.
+    Tree,
+    /// A submodule.
+    Commit,
+}
+
+impl HeadObjectType {
+    /// Parse git's object type name (`blob`, `tree`, `commit`).
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "blob" => Some(HeadObjectType::Blob),
+            "tree" => Some(HeadObjectType::Tree),
+            "commit" => Some(HeadObjectType::Commit),
+            _ => None,
+        }
+    }
 }
 
 /// One `(path, since-commit)` pair for a batched drift count.
@@ -129,9 +165,14 @@ pub trait GitClient {
     /// `false` on any failure.
     fn is_inside_repo(&self) -> bool;
 
+    /// Files one commit changes. A root commit lists every file it adds; a
+    /// merge commit lists none (no combined diff), as path queries see it.
     fn files_changed(&self, commit_hash: &str) -> Result<Vec<String>>;
 
-    /// Number of commits touching `path` (repository-relative) after `since_commit_hash`.
+    /// Drift for one file: commits since `since_commit_hash` that touched
+    /// `path`, on every branch; a merge counts when its result differs from
+    /// each parent. Must agree with [`Self::count_commits_since_batch`].
+    /// `path` is a real repo-relative path, as in `RawCommit::files_changed`.
     fn count_commits_since(&self, path: &str, since_commit_hash: &str) -> Result<usize>;
 
     /// Batch variant of [`Self::count_commits_since`] for staleness drift
@@ -150,4 +191,14 @@ pub trait GitClient {
 
     /// Full message (`%B`) of HEAD, trailing whitespace trimmed.
     fn head_message(&self) -> Result<String>;
+
+    /// Every file path in the HEAD tree, repo-relative and unquoted (real
+    /// file names, as in `RawCommit::files_changed`). Same result from any
+    /// subdirectory.
+    fn list_head_files(&self) -> Result<HashSet<String>>;
+
+    /// Object type of `path` in the HEAD tree. git resolves the path as a
+    /// pathspec (relative to cwd, or absolute). `None` when HEAD has no such
+    /// path (deleted, renamed away, unborn HEAD, outside the repository).
+    fn head_path_type(&self, path: &str) -> Result<Option<HeadObjectType>>;
 }

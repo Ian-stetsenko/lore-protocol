@@ -383,7 +383,7 @@ fn reports_one_skipped_check_not_an_error_when_the_index_build_fails() {
             "Reference resolution (skipped)"
         ]
     );
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 6);
     assert_eq!(code, 0);
 }
 
@@ -838,5 +838,249 @@ mod commit_msg_hook {
         );
 
         assert!(result.is_err_and(|e| e.to_string() == "unexpected"));
+    }
+}
+
+// ---- describe('doctor orphaned atoms check') ----------------------------------
+
+mod orphaned_atoms {
+    use super::*;
+    use crate::test_support::GitCall;
+
+    fn decision_commit(lore_id: &str, files: &[&str], extra: &str) -> RawCommit {
+        raw_commit()
+            .hash(&format!("hash-{lore_id}"))
+            .subject(&format!("feat: {lore_id}"))
+            .trailers(&format!("Lore-id: {lore_id}{extra}"))
+            .files(files)
+            .build()
+    }
+
+    fn constrained(lore_id: &str, files: &[&str]) -> RawCommit {
+        decision_commit(lore_id, files, "\nConstraint: keep it")
+    }
+
+    fn run_json(
+        commits: Vec<RawCommit>,
+        head: Result<Vec<&'static str>>,
+    ) -> (Value, MockGitClient) {
+        let git = MockGitClient::new();
+        git.set_log_result(commits);
+        match head {
+            Ok(files) => git.set_head_files(&files),
+            Err(err) => {
+                let message = err.to_string();
+                let is_git = matches!(err, LoreError::Git(_));
+                git.set_list_head_files(move || {
+                    Err(if is_git {
+                        LoreError::git(message.clone())
+                    } else {
+                        LoreError::new(message.clone())
+                    })
+                });
+            }
+        }
+        let (out, code) = run_doctor_with_hook(
+            &git,
+            &JsonFormatter::new(),
+            &FoundConfigLoader { is_valid: true },
+            false,
+            &StubHookInstaller::new(HookStatus::Current),
+        )
+        .expect("doctor runs");
+        assert_eq!(code, 0);
+        (serde_json::from_str(&out).expect("json"), git)
+    }
+
+    fn orphan_check(out: &Value) -> Value {
+        out["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"].as_str().unwrap().starts_with("Orphaned atoms"))
+            .cloned()
+            .expect("orphan check")
+    }
+
+    fn clean() -> Value {
+        serde_json::json!({
+            "name": "Orphaned atoms",
+            "status": "ok",
+            "message": "No active atoms are orphaned",
+            "details": [],
+        })
+    }
+
+    fn list_head_calls(git: &MockGitClient) -> usize {
+        git.calls()
+            .iter()
+            .filter(|c| matches!(c, GitCall::ListHeadFiles))
+            .count()
+    }
+
+    #[test]
+    fn reports_an_atom_whose_only_file_is_gone_as_info_with_a_detail_line() {
+        let (out, _) = run_json(
+            vec![constrained("aaaa1111", &["src/old.ts"])],
+            Ok(vec!["src/new.ts"]),
+        );
+
+        assert_eq!(
+            orphan_check(&out),
+            serde_json::json!({
+                "name": "Orphaned atoms",
+                "status": "info",
+                "message": "1 active atom(s) with constraints, rejected alternatives or directives only touch files no longer at HEAD",
+                "details": ["Atom aaaa1111 (feat: aaaa1111): src/old.ts"],
+            })
+        );
+    }
+
+    #[test]
+    fn runs_last_after_the_hook_check() {
+        let (out, _) = run_json(vec![], Ok(vec![]));
+        let names: Vec<&str> = out["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names[names.len() - 2..],
+            ["Commit-msg hook", "Orphaned atoms"]
+        );
+    }
+
+    #[test]
+    fn does_not_flag_an_atom_while_one_of_its_files_is_still_at_head() {
+        let (out, _) = run_json(
+            vec![constrained("aaaa1111", &["src/gone.ts", "src/kept.ts"])],
+            Ok(vec!["src/kept.ts"]),
+        );
+        assert_eq!(orphan_check(&out), clean());
+    }
+
+    #[test]
+    fn does_not_flag_a_superseded_atom() {
+        let (out, _) = run_json(
+            vec![
+                decision_commit(
+                    "bbbb2222",
+                    &["src/kept.ts"],
+                    "\nConstraint: c\nSupersedes: aaaa1111",
+                ),
+                constrained("aaaa1111", &["src/gone.ts"]),
+            ],
+            Ok(vec!["src/kept.ts"]),
+        );
+        assert_eq!(orphan_check(&out), clean());
+    }
+
+    #[test]
+    fn flags_an_atom_carrying_only_one_decision_trailer() {
+        for extra in ["\nConstraint: c", "\nRejected: a | b", "\nDirective: d"] {
+            let (out, _) = run_json(
+                vec![decision_commit("aaaa1111", &["src/gone.ts"], extra)],
+                Ok(vec![]),
+            );
+            assert_eq!(orphan_check(&out)["status"], "info", "{extra}");
+        }
+    }
+
+    #[test]
+    fn ignores_file_less_and_decision_free_atoms_without_listing_head() {
+        let (out, git) = run_json(
+            vec![
+                constrained("aaaa1111", &[]),
+                decision_commit("bbbb2222", &["src/gone.ts"], "\nTested: it works"),
+            ],
+            Ok(vec![]),
+        );
+        assert_eq!(orphan_check(&out), clean());
+        assert_eq!(list_head_calls(&git), 0);
+    }
+
+    #[test]
+    fn reports_a_skipped_warning_when_the_head_tree_is_unavailable() {
+        let (out, _) = run_json(
+            vec![constrained("aaaa1111", &["src/gone.ts"])],
+            Err(LoreError::git(
+                "git ls-tree failed: Not a valid object name HEAD",
+            )),
+        );
+        assert_eq!(
+            orphan_check(&out),
+            serde_json::json!({
+                "name": "Orphaned atoms (skipped)",
+                "status": "warning",
+                "message": "orphan check skipped: HEAD tree unavailable",
+                "details": [],
+            })
+        );
+    }
+
+    #[test]
+    fn propagates_errors_that_are_not_git_failures() {
+        let git = MockGitClient::new();
+        git.set_log_result(vec![constrained("aaaa1111", &["src/gone.ts"])]);
+        git.set_list_head_files(|| Err(LoreError::new("unexpected")));
+
+        let result = run_doctor_with_hook(
+            &git,
+            &JsonFormatter::new(),
+            &FoundConfigLoader { is_valid: true },
+            false,
+            &StubHookInstaller::new(HookStatus::Current),
+        );
+
+        assert!(result.is_err_and(|e| e.to_string() == "unexpected"));
+    }
+
+    #[test]
+    fn lists_at_most_three_files_per_atom_and_counts_the_rest() {
+        let (out, _) = run_json(
+            vec![constrained(
+                "aaaa1111",
+                &["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"],
+            )],
+            Ok(vec![]),
+        );
+        assert_eq!(
+            orphan_check(&out)["details"],
+            serde_json::json!(["Atom aaaa1111 (feat: aaaa1111): a.ts, b.ts, c.ts (+2 more)"])
+        );
+    }
+
+    #[test]
+    fn lists_exactly_three_files_without_a_suffix() {
+        let (out, _) = run_json(
+            vec![constrained("aaaa1111", &["a.ts", "b.ts", "c.ts"])],
+            Ok(vec![]),
+        );
+        assert_eq!(
+            orphan_check(&out)["details"],
+            serde_json::json!(["Atom aaaa1111 (feat: aaaa1111): a.ts, b.ts, c.ts"])
+        );
+    }
+
+    #[test]
+    fn counts_the_finding_in_summary_info() {
+        let (clean_out, _) = run_json(vec![], Ok(vec![]));
+        let (out, _) = run_json(
+            vec![
+                constrained("aaaa1111", &["src/gone.ts"]),
+                constrained("bbbb2222", &["src/also-gone.ts"]),
+            ],
+            Ok(vec![]),
+        );
+        assert!(orphan_check(&out)["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("2 active atom(s) "));
+        assert_eq!(
+            out["summary"]["info"].as_u64().unwrap(),
+            clean_out["summary"]["info"].as_u64().unwrap() + 1
+        );
+        assert_eq!(out["summary"]["errors"], 0);
     }
 }

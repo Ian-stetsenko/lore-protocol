@@ -16,6 +16,7 @@ use lore::formatters::json_formatter::JsonFormatter;
 use lore::formatters::text_formatter::TextFormatter;
 use lore::interfaces::config_loader::ConfigLoader;
 use lore::interfaces::git_client::GitClient;
+use lore::interfaces::git_config_reader::GitConfigReader;
 use lore::interfaces::output_formatter::{ErrorMessage, OutputFormatter};
 use lore::services::atom_repository::AtomRepository;
 use lore::services::commit_builder::CommitBuilder;
@@ -27,6 +28,8 @@ use lore::services::hook_installer::FsHookInstaller;
 use lore::services::hook_script_generator::BashHookScriptGenerator;
 use lore::services::lore_id_generator::RandomLoreIdGenerator;
 use lore::services::path_resolver::PathResolver;
+use lore::services::pending_commit_message_parser::PendingCommitMessageParser;
+use lore::services::pending_commit_reader::PendingCommitReader;
 use lore::services::search_filter::SearchFilter;
 use lore::services::squash_merger::SquashMerger;
 use lore::services::staleness_detector::StalenessDetector;
@@ -89,8 +92,9 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
     let cwd: PathBuf = std::env::current_dir()?;
 
     // 1. Concrete implementations
-    let git_client = ProcessGitClient::new(None);
-    let git_client: &dyn GitClient = &git_client;
+    let git_client_adapter = ProcessGitClient::new(None);
+    let git_client: &dyn GitClient = &git_client_adapter;
+    let git_config_reader: &dyn GitConfigReader = &git_client_adapter;
     let trailer_parser = TrailerParser::new();
     let path_resolver = PathResolver::new();
     let lore_id_generator = RandomLoreIdGenerator::new();
@@ -114,6 +118,11 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
     let prompt = TerminalPrompt::new();
     let commit_input_resolver = CommitInputResolver::new(&prompt);
     let head_lore_id_reader = HeadLoreIdReader::new(git_client, &trailer_parser);
+    let pending_commit_reader = PendingCommitReader::new(
+        git_config_reader,
+        PendingCommitMessageParser::new(&trailer_parser),
+        std::env::var("GIT_EDITOR").ok(),
+    );
     let hook_script_generator = BashHookScriptGenerator::new();
     let hook_installer = FsHookInstaller::new(&hook_script_generator, &config.hooks);
 
@@ -126,6 +135,7 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
         atom_repository: &atom_repository,
         supersession_resolver: &supersession_resolver,
         path_resolver: &path_resolver,
+        git_client,
         formatter,
         config: &config,
     };
@@ -185,6 +195,8 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
             &commands::log::LogDeps {
                 atom_repository: &atom_repository,
                 supersession_resolver: &supersession_resolver,
+                path_resolver: &path_resolver,
+                git_client,
                 formatter,
             },
             io_streams,
@@ -225,7 +237,7 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
             &commands::validate::ValidateDeps {
                 validator: &validator,
                 git_client,
-                trailer_parser: &trailer_parser,
+                pending_commit_reader: &pending_commit_reader,
                 formatter,
                 config_strict: config.validation.strict,
             },

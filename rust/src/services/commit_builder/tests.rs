@@ -640,3 +640,95 @@ mod trailer_count_agreement {
         assert_eq!(count_issues(&results[0].issues).len(), 1);
     }
 }
+
+// ---- describe('empty commits (empty-commit-trailers)') ------------------------
+
+mod empty_commits {
+    use super::*;
+    use crate::services::commit_builder::CommitValidationContext;
+
+    fn decision_input() -> CommitInput {
+        CommitInput {
+            intent: "chore(lore): retire and restate".to_owned(),
+            body: None,
+            trailers: Some(CommitInputTrailers {
+                constraint: strings(&["a", "b"]),
+                directive: strings(&["c"]),
+                supersedes: strings(&["a1b2c3d4"]),
+                ..CommitInputTrailers::default()
+            }),
+        }
+    }
+
+    const EMPTY: CommitValidationContext = CommitValidationContext { empty_commit: true };
+
+    fn rules(issues: &[ValidationIssue]) -> Vec<&str> {
+        issues.iter().map(|i| i.rule.as_str()).collect()
+    }
+
+    #[test]
+    fn warns_about_decision_trailers_when_the_commit_changes_no_files() {
+        let f = Fixture::new();
+
+        let issues = f.builder().validate_with(&decision_input(), EMPTY);
+
+        let empty: Vec<&ValidationIssue> = issues
+            .iter()
+            .filter(|i| i.rule == "empty-commit-trailers")
+            .collect();
+        assert_eq!(
+            empty,
+            vec![&ValidationIssue::warning(
+                "empty-commit-trailers",
+                "Commit changes no files, so path queries (context, constraints, rejected, directives) never show its Constraint (2), Directive (1). Put them on a commit that changes the files they apply to; keep empty commits for Supersedes.",
+            )]
+        );
+    }
+
+    #[test]
+    fn does_not_apply_the_rule_when_the_commit_changes_files_or_without_context() {
+        let f = Fixture::new();
+
+        let with_files = f
+            .builder()
+            .validate_with(&decision_input(), CommitValidationContext::default());
+        let without_context = f.builder().validate(&decision_input());
+
+        assert!(!rules(&with_files).contains(&"empty-commit-trailers"));
+        assert!(!rules(&without_context).contains(&"empty-commit-trailers"));
+    }
+
+    #[test]
+    fn accepts_an_empty_commit_that_only_carries_supersedes() {
+        let f = Fixture::new();
+        let input = CommitInput {
+            intent: "chore(lore): retire obsolete atoms".to_owned(),
+            body: None,
+            trailers: Some(CommitInputTrailers {
+                supersedes: strings(&["a1b2c3d4"]),
+                ..CommitInputTrailers::default()
+            }),
+        };
+
+        assert!(f.builder().validate_with(&input, EMPTY).is_empty());
+    }
+
+    #[test]
+    fn makes_the_warning_an_error_in_strict_mode() {
+        let f = Fixture::with_config(LoreConfig {
+            validation: ValidationConfig {
+                strict: true,
+                ..ValidationConfig::default()
+            },
+            ..LoreConfig::default()
+        });
+
+        let issues = f.builder().validate_with(&decision_input(), EMPTY);
+
+        let issue = issues
+            .iter()
+            .find(|i| i.rule == "empty-commit-trailers")
+            .expect("empty-commit-trailers issue");
+        assert_eq!(issue.severity, Severity::Error);
+    }
+}

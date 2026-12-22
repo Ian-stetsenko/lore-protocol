@@ -25,7 +25,7 @@ pub enum LoreError {
     Git(String),
 
     /// `lore commit` without staged changes. Exit code 3.
-    #[error("No staged changes. Stage files with `git add` before running `lore commit`.")]
+    #[error("No staged changes. Stage files with `git add` before running `lore commit`, or pass --allow-empty for a decision-only commit (for example, one that only retires atoms with --supersedes).")]
     NoStagedChanges,
 
     #[error("{0}")]
@@ -103,7 +103,7 @@ mod tests {
     fn no_staged_changes_message_is_stable() {
         assert_eq!(
             LoreError::NoStagedChanges.to_string(),
-            "No staged changes. Stage files with `git add` before running `lore commit`."
+            "No staged changes. Stage files with `git add` before running `lore commit`, or pass --allow-empty for a decision-only commit (for example, one that only retires atoms with --supersedes)."
         );
     }
 }

@@ -8,7 +8,33 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::interfaces::git_client::GIT_FOLLOW_ARG;
 use crate::types::query::{QueryTarget, TargetType};
+use crate::util::{LoreError, Result};
+
+/// Target kinds `--follow-renames` cannot follow, as named in its error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnfollowableTargetKind {
+    Directory,
+    Glob,
+}
+
+impl UnfollowableTargetKind {
+    fn name(self) -> &'static str {
+        match self {
+            UnfollowableTargetKind::Directory => "a directory",
+            UnfollowableTargetKind::Glob => "a glob pattern",
+        }
+    }
+}
+
+/// The exit-1 error for a `--follow-renames` target that is not a single file.
+pub fn unfollowable_target_error(raw: &str, kind: UnfollowableTargetKind) -> LoreError {
+    LoreError::new(format!(
+        "--follow-renames needs one file; \"{raw}\" is {}. git can only follow renames of a single file.",
+        kind.name()
+    ))
+}
 
 static LINE_RANGE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.+):([0-9]+)-([0-9]+)$").expect("valid regex"));
@@ -102,6 +128,31 @@ impl PathResolver {
                     target.file_path
                 ),
             ],
+        }
+    }
+
+    /// [`Self::to_git_log_args`] following the file across renames
+    /// (`git log --follow`): a file becomes `["--follow", "--", file_path]`
+    /// and a line range is unchanged (`-L` already follows renames). A
+    /// directory or glob fails (exit 1): git follows only a single file. A
+    /// directory written without a trailing slash classifies as a file here;
+    /// the caller asks HEAD about it.
+    pub fn to_follow_git_log_args(&self, target: &QueryTarget) -> Result<Vec<String>> {
+        match target.target_type {
+            TargetType::File => Ok(vec![
+                GIT_FOLLOW_ARG.to_owned(),
+                "--".to_owned(),
+                target.file_path.clone(),
+            ]),
+            TargetType::Directory => Err(unfollowable_target_error(
+                &target.raw,
+                UnfollowableTargetKind::Directory,
+            )),
+            TargetType::Glob => Err(unfollowable_target_error(
+                &target.raw,
+                UnfollowableTargetKind::Glob,
+            )),
+            TargetType::LineRange => Ok(self.to_git_log_args(target)),
         }
     }
 

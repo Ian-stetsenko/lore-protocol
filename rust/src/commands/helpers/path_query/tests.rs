@@ -35,6 +35,7 @@ fn try_execute(git: &MockGitClient, args: PathQueryArgs) -> Result<String> {
         atom_repository: &repo,
         supersession_resolver: &resolver,
         path_resolver: &path_resolver,
+        git_client: git,
         formatter: &formatter,
         config: &config,
     };
@@ -283,6 +284,7 @@ mod relevance {
             atom_repository: &repo,
             supersession_resolver: &resolver,
             path_resolver: &path_resolver,
+            git_client: &git,
             formatter: &formatter,
             config: &config,
         };
@@ -439,23 +441,120 @@ mod relevance {
     }
 
     #[test]
-    fn runs_the_superseding_atom_walk_only_for_a_non_empty_result() {
+    fn runs_the_superseding_atom_walk_after_the_query_even_for_an_empty_result() {
         let git = MockGitClient::new();
         execute(&git, args("src/test.ts"));
-        assert!(git
-            .log_calls()
-            .iter()
-            .all(|(_, options)| *options != LogOptions::SUPERSEDING_ONLY));
+        let calls = git.log_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].1, LogOptions::SUPERSEDING_ONLY);
+    }
+}
 
+// ---- path-query-follow-renames.test.ts ------------------------------------------
+
+mod follow_renames {
+    use super::*;
+    use crate::interfaces::git_client::HeadObjectType;
+
+    fn follow(target: &str) -> PathQueryArgs {
+        PathQueryArgs {
+            follow_renames: true,
+            ..args(target)
+        }
+    }
+
+    fn git_with_head(head: Option<HeadObjectType>) -> MockGitClient {
         let git = MockGitClient::new();
-        git.set_log_result(vec![commit("aaaa1111", &[])]);
-        execute(&git, args("src/test.ts"));
+        git.set_head_path_type(move |_| Ok(head));
+        git
+    }
+
+    fn head_probes(git: &MockGitClient) -> usize {
+        git.calls()
+            .iter()
+            .filter(|c| matches!(c, crate::test_support::GitCall::HeadPathType(_)))
+            .count()
+    }
+
+    #[test]
+    fn passes_follow_to_git_for_a_file_target() {
+        let git = git_with_head(Some(HeadObjectType::Blob));
+        execute(&git, follow("src/main.js"));
+        let (log_args, _) = git.log_calls().remove(0);
         assert_eq!(
-            git.log_calls()
-                .iter()
-                .filter(|(_, options)| *options == LogOptions::SUPERSEDING_ONLY)
-                .count(),
-            1
+            &log_args[log_args.len() - 3..],
+            &["--follow", "--", "src/main.js"]
         );
+    }
+
+    #[test]
+    fn leaves_the_git_args_unchanged_without_the_flag_and_never_asks_head() {
+        let git = git_with_head(Some(HeadObjectType::Tree));
+        execute(&git, args("src/main.js"));
+        let (log_args, _) = git.log_calls().remove(0);
+        assert_eq!(&log_args[log_args.len() - 2..], &["--", "src/main.js"]);
+        assert_eq!(head_probes(&git), 0);
+    }
+
+    #[test]
+    fn rejects_scope_before_any_git_walk_starts() {
+        let git = MockGitClient::new();
+        let err = try_execute(
+            &git,
+            PathQueryArgs {
+                scope: Some("auth".to_owned()),
+                ..follow("src/main.js")
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "--follow-renames needs a file target; --scope replaces the target."
+        );
+        assert_eq!(git.log_call_count(), 0);
+    }
+
+    #[test]
+    fn rejects_directories_and_globs_before_any_git_walk_starts() {
+        for (target, kind) in [("src/", "a directory"), ("src/*.js", "a glob pattern")] {
+            let git = MockGitClient::new();
+            let err = try_execute(&git, follow(target)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("--follow-renames needs one file; \"{target}\" is {kind}. git can only follow renames of a single file.")
+            );
+            assert_eq!(git.log_call_count(), 0);
+        }
+    }
+
+    #[test]
+    fn rejects_a_directory_without_a_trailing_slash_found_through_head() {
+        let git = git_with_head(Some(HeadObjectType::Tree));
+        let err = try_execute(&git, follow("src")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "--follow-renames needs one file; \"src\" is a directory. git can only follow renames of a single file."
+        );
+        assert_eq!(git.log_call_count(), 0);
+    }
+
+    #[test]
+    fn follows_a_path_head_no_longer_has() {
+        let git = git_with_head(None);
+        execute(&git, follow("src/app.js"));
+        let (log_args, _) = git.log_calls().remove(0);
+        assert_eq!(
+            &log_args[log_args.len() - 3..],
+            &["--follow", "--", "src/app.js"]
+        );
+    }
+
+    #[test]
+    fn treats_a_line_range_as_a_plain_line_range_query() {
+        let git = git_with_head(Some(HeadObjectType::Tree));
+        execute(&git, follow("src/main.js:3"));
+        let (log_args, _) = git.log_calls().remove(0);
+        assert_eq!(&log_args[log_args.len() - 2..], &["-L", "3,3:src/main.js"]);
+        assert_eq!(head_probes(&git), 0);
     }
 }

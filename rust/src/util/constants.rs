@@ -6,6 +6,12 @@ pub const LORE_TRAILER_KEYS: [TrailerKey; 12] = TrailerKey::ALL;
 pub const ARRAY_TRAILER_KEYS: [TrailerKey; 8] = TrailerKey::ARRAY;
 pub const ENUM_TRAILER_KEYS: [TrailerKey; 3] = TrailerKey::ENUM;
 pub const REFERENCE_TRAILER_KEYS: [TrailerKey; 3] = TrailerKey::REFERENCE;
+/// Trailers that record a decision (`Constraint`, `Rejected`, `Directive`).
+pub const DECISION_TRAILER_KEYS: [TrailerKey; 3] = [
+    TrailerKey::Constraint,
+    TrailerKey::Rejected,
+    TrailerKey::Directive,
+];
 
 pub const CONFIDENCE_VALUES: [&str; 3] = ["low", "medium", "high"];
 pub const SCOPE_RISK_VALUES: [&str; 3] = ["narrow", "moderate", "wide"];

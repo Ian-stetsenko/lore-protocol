@@ -2,6 +2,7 @@
 //! real services with a scripted git client. The reference gate cases from
 //! `commit-reference-validation.test.ts` live in `reference_validation`.
 
+mod allow_empty;
 mod reference_validation;
 
 use super::*;
@@ -40,10 +41,13 @@ impl Harness {
     }
 
     fn run(&mut self, args: &[&str]) -> Result<i32> {
+        self.run_with(args, &LoreConfig::default())
+    }
+
+    fn run_with(&mut self, args: &[&str], config: &LoreConfig) -> Result<i32> {
         let parser = TrailerParser::new();
         let generator = FixedLoreIdGenerator::single("deadbeef");
-        let config = LoreConfig::default();
-        let builder = CommitBuilder::new(&parser, &generator, &config);
+        let builder = CommitBuilder::new(&parser, &generator, config);
         let prompt = MockPrompt::new();
         let resolver = CommitInputResolver::new(&prompt);
         let reader = HeadLoreIdReader::new(&self.git, &parser);
@@ -123,7 +127,8 @@ fn should_pass_amend_flag_to_git_client_commit() {
         calls[0].1,
         CommitOptions {
             amend: true,
-            no_edit: false
+            no_edit: false,
+            allow_empty: false
         }
     );
     assert!(calls[0].0.starts_with("amend test\n\nLore-id: deadbeef"));
@@ -143,7 +148,8 @@ fn should_bypass_lore_processing_with_amend_no_edit() {
             String::new(),
             CommitOptions {
                 amend: true,
-                no_edit: true
+                no_edit: true,
+                allow_empty: false
             }
         )]
     );
@@ -175,7 +181,8 @@ fn should_accept_amend_no_edit_no_verify_refs_as_a_no_op() {
             String::new(),
             CommitOptions {
                 amend: true,
-                no_edit: true
+                no_edit: true,
+                allow_empty: false
             }
         )]
     );
@@ -275,7 +282,7 @@ fn should_report_the_staged_changes_guard_before_reference_validation_when_both_
         .expect_err("no staged changes");
     assert_eq!(
         err.to_string(),
-        "No staged changes. Stage files with `git add` before running `lore commit`."
+        "No staged changes. Stage files with `git add` before running `lore commit`, or pass --allow-empty for a decision-only commit (for example, one that only retires atoms with --supersedes)."
     );
     // The staged guard wins: the reference gate never runs.
     assert_eq!(h.index_reads(), 0);
@@ -347,7 +354,8 @@ fn should_commit_on_amend_despite_unresolvable_ids_when_no_verify_refs_is_passed
         options,
         CommitOptions {
             amend: true,
-            no_edit: false
+            no_edit: false,
+            allow_empty: false
         }
     );
 }

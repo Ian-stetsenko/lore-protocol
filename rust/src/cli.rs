@@ -123,6 +123,10 @@ pub struct PathQueryArgs {
     #[arg(long)]
     pub follow: bool,
 
+    /// Also find atoms recorded under the file's earlier names (one file target; uses git log --follow)
+    #[arg(long = "follow-renames")]
+    pub follow_renames: bool,
+
     /// Include superseded entries
     #[arg(long)]
     pub all: bool,
@@ -135,11 +139,11 @@ pub struct PathQueryArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan
+    /// Maximum git commits to scan (supersession is still resolved against HEAD)
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
 
-    /// Only consider commits after this date
+    /// Only consider commits after this date (supersession is still resolved against HEAD)
     #[arg(long, value_name = "date")]
     pub since: Option<String>,
 
@@ -199,11 +203,11 @@ pub struct SearchArgs {
     #[arg(long, value_name = "query")]
     pub text: Option<String>,
 
-    /// Only consider commits after this date
+    /// Only consider commits after this date (supersession is still resolved against HEAD)
     #[arg(long, value_name = "date")]
     pub since: Option<String>,
 
-    /// Only consider commits before this date
+    /// Only consider commits before this date (supersession is still resolved against HEAD)
     #[arg(long, value_name = "date")]
     pub until: Option<String>,
 
@@ -215,7 +219,7 @@ pub struct SearchArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan
+    /// Maximum git commits to scan (supersession is still resolved against HEAD)
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
 
@@ -234,13 +238,17 @@ pub struct LogArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan
+    /// Maximum git commits to scan (supersession is still resolved against HEAD)
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
 
-    /// Only consider commits after this date
+    /// Only consider commits after this date (supersession is still resolved against HEAD)
     #[arg(long, value_name = "date")]
     pub since: Option<String>,
+
+    /// Also find atoms recorded under the path's earlier names (exactly one file; uses git log --follow)
+    #[arg(long = "follow-renames")]
+    pub follow_renames: bool,
 
     /// JSON: omit commit, author, body and files_changed, on one line; text: intent instead of body
     #[arg(long)]
@@ -261,7 +269,7 @@ pub struct StaleArgs {
     )]
     pub older_than: Option<String>,
 
-    /// Flag files with more than n commits since the atom; overrides [stale] drift_threshold
+    /// Flag files with more than n commits since the atom; overrides [stale] drift_threshold. Drift counts the commits since the atom that touched the file, on every branch; a merge counts when its result differs from each parent
     #[arg(
         long,
         value_name = "n",
@@ -309,6 +317,10 @@ pub struct CommitArgs {
     /// Skip Lore-id reference validation
     #[arg(long = "no-verify-refs")]
     pub no_verify_refs: bool,
+
+    /// Allow a commit that changes no files, e.g. to retire atoms with --supersedes
+    #[arg(long = "allow-empty")]
+    pub allow_empty: bool,
 
     /// Read JSON input from file
     #[arg(long, value_name = "path")]
@@ -377,6 +389,7 @@ impl From<&CommitArgs> for CommitCommandOptions {
             amend: a.amend,
             no_edit: a.no_edit,
             no_verify_refs: a.no_verify_refs,
+            allow_empty: a.allow_empty,
             file: a.file.clone(),
             interactive: a.interactive,
             intent: a.intent.clone(),

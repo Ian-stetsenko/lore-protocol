@@ -1,10 +1,11 @@
 //! Scriptable `GitClient` double that records every call.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::interfaces::git_client::{
-    BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, LogOptions, RawCommit,
+    BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, HeadObjectType, LogOptions,
+    RawCommit,
 };
 use crate::util::{LoreError, Result};
 
@@ -35,6 +36,8 @@ pub enum GitCall {
     CountCommitsSinceBatch(Vec<DriftQuery>),
     ResolveRef(String),
     HeadMessage,
+    ListHeadFiles,
+    HeadPathType(String),
 }
 
 type LogFn = Box<dyn Fn(&[String], LogOptions) -> Result<Vec<RawCommit>>>;
@@ -44,12 +47,15 @@ type StrResultFn = Box<dyn Fn() -> Result<String>>;
 type FilesFn = Box<dyn Fn(&str) -> Result<Vec<String>>>;
 type CountFn = Box<dyn Fn(&str, &str) -> Result<usize>>;
 type BatchFn = Box<dyn Fn(&[DriftQuery]) -> Result<HashMap<String, usize>>>;
+type HeadFilesFn = Box<dyn Fn() -> Result<HashSet<String>>>;
+type HeadPathTypeFn = Box<dyn Fn(&str) -> Result<Option<HeadObjectType>>>;
 type RefFn = Box<dyn Fn(&str) -> Result<String>>;
 
 /// Defaults: `log` -> `[]`, `blame` -> `[]`, `commit` -> `abc1234`,
 /// staged changes present, repo root `/repo`, inside a repo, no files
 /// changed, zero commits since, no batch drift support (unless scripted),
-/// `resolve_ref` -> `abc1234`, empty HEAD message.
+/// `resolve_ref` -> `abc1234`, empty HEAD message, an empty HEAD tree, and
+/// every HEAD path a file.
 pub struct MockGitClient {
     log_fn: RefCell<LogFn>,
     blame_fn: RefCell<BlameFn>,
@@ -62,6 +68,8 @@ pub struct MockGitClient {
     count_commits_since_batch_fn: RefCell<Option<BatchFn>>,
     resolve_ref_fn: RefCell<RefFn>,
     head_message_fn: RefCell<StrResultFn>,
+    list_head_files_fn: RefCell<HeadFilesFn>,
+    head_path_type_fn: RefCell<HeadPathTypeFn>,
     calls: RefCell<Vec<GitCall>>,
 }
 
@@ -90,6 +98,8 @@ impl MockGitClient {
             count_commits_since_batch_fn: RefCell::new(None),
             resolve_ref_fn: RefCell::new(Box::new(|_| Ok("abc1234".to_owned()))),
             head_message_fn: RefCell::new(Box::new(|| Ok(String::new()))),
+            list_head_files_fn: RefCell::new(Box::new(|| Ok(HashSet::new()))),
+            head_path_type_fn: RefCell::new(Box::new(|_| Ok(Some(HeadObjectType::Blob)))),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -171,6 +181,20 @@ impl MockGitClient {
 
     pub fn set_head_message(&self, f: impl Fn() -> Result<String> + 'static) {
         *self.head_message_fn.borrow_mut() = Box::new(f);
+    }
+
+    pub fn set_list_head_files(&self, f: impl Fn() -> Result<HashSet<String>> + 'static) {
+        *self.list_head_files_fn.borrow_mut() = Box::new(f);
+    }
+
+    /// Every `list_head_files` call returns `files`.
+    pub fn set_head_files(&self, files: &[&str]) {
+        let files: HashSet<String> = files.iter().map(|f| (*f).to_owned()).collect();
+        self.set_list_head_files(move || Ok(files.clone()));
+    }
+
+    pub fn set_head_path_type(&self, f: impl Fn(&str) -> Result<Option<HeadObjectType>> + 'static) {
+        *self.head_path_type_fn.borrow_mut() = Box::new(f);
     }
 
     /// Every `head_message` call returns `message`.
@@ -316,5 +340,15 @@ impl GitClient for MockGitClient {
     fn head_message(&self) -> Result<String> {
         self.record(GitCall::HeadMessage);
         (self.head_message_fn.borrow())()
+    }
+
+    fn list_head_files(&self) -> Result<HashSet<String>> {
+        self.record(GitCall::ListHeadFiles);
+        (self.list_head_files_fn.borrow())()
+    }
+
+    fn head_path_type(&self, path: &str) -> Result<Option<HeadObjectType>> {
+        self.record(GitCall::HeadPathType(path.to_owned()));
+        (self.head_path_type_fn.borrow())(path)
     }
 }

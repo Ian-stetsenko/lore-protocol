@@ -133,8 +133,8 @@ Where the two implementations differ it is deliberate and listed here.
 - **Formatter selection.** The TypeScript code deferred formatter creation
   because Commander parsed global options lazily. clap parses everything up
   front, so `main.rs` builds the formatter once and passes it down.
-- **Dates.** Author dates are parsed from git's ISO output and, for `-L`
-  queries, from git's default date format. A date that fails to parse is
+- **Dates.** Author dates are parsed from git's ISO output (`-L` queries
+  read their commits by hash with the same format, as TS does). A date that fails to parse is
   reported as the Unix epoch instead of crashing (`new Date(x).toISOString()`
   threw in Node).
 - **Intent length.** Counted in Unicode scalar values rather than UTF-16 code
@@ -176,24 +176,20 @@ Where the two implementations differ it is deliberate and listed here.
   empty-intent check in `lore commit` and the bodies `lore squash` merges,
   so those code points are treated differently there.
 - **Unparsable git output.** A `git blame` line number that is not numeric
-  skips that line (TS kept `NaN`), and a non-numeric `rev-list --count` is a
-  git error, exit 2 (TS reported a `NaN` drift count).
+  skips that line (TS kept `NaN`).
 - **Git output size.** No cap; TS fails with a git error once a git command
-  writes more than 10 MB to stdout.
-- **Failing path queries.** `context`, `constraints`, `rejected`,
-  `directives` and `tested` start their HEAD-wide superseding-atom walk
-  before their own query in TS and never await it when that query fails. On
-  an unborn HEAD both fail, and Node exits 1 on the unhandled rejection with
-  a stack trace. Rust reports the git error through the formatter, exit 2,
-  like every other git failure. The parity suite leaves those cases out of
-  the unborn-repository fixture.
-- **Superseding-atom walk.** Rust runs the walk only once the query has
-  found atoms (TS starts it beside the query and discards it when there are
-  none), and runs it after the query instead of concurrently. Output is the
-  same; only the number of git processes differs.
+  writes more than 10 MB to stdout (256 MB for the history-length walks:
+  drift counts, the `--follow` rename walk and the HEAD tree listing).
+- **Superseding-atom walk.** Path queries, narrowed `search` and `log`,
+  `stale <target>` and `why` run their HEAD-wide superseding-atom walk after
+  their own query; TS runs the two concurrently. Output and errors are the
+  same.
 - **Batched drift.** `lore stale` counts drift in one `git log` pass like
   TS. TS falls back to per-file counts when that pass exceeds its 256 MB
   output buffer; Rust has no cap, so it only falls back on a git failure.
+- **Hook-mode message file.** Read as UTF-8 like every other input: a
+  message file that is not UTF-8 is an I/O error (exit 1); TS decodes it
+  with replacement characters.
 - **Git failure text.** When git fails with empty stderr, Rust appends the
   exit status (`git log failed: exit status: 128`); TS prints the bare
   prefix (`git log failed: `).

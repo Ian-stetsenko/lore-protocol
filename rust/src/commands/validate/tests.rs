@@ -6,6 +6,7 @@ use super::*;
 use crate::cli::{Cli, Command};
 use crate::formatters::json_formatter::JsonFormatter;
 use crate::services::atom_repository::AtomRepository;
+use crate::services::trailer_parser::TrailerParser;
 use crate::test_support::{raw_commit, MockGitClient};
 use crate::types::config::LoreConfig;
 use clap::Parser;
@@ -16,6 +17,15 @@ fn parse(args: &[&str]) -> std::result::Result<ValidateArgs, clap::Error> {
     match cli.command {
         Command::Validate(a) => Ok(a),
         other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// No git configuration set.
+struct NoGitConfig;
+
+impl crate::interfaces::git_config_reader::GitConfigReader for NoGitConfig {
+    fn config(&self, _key: &str) -> Result<Option<String>> {
+        Ok(None)
     }
 }
 
@@ -51,10 +61,16 @@ fn run_validate_configured(
     let config = LoreConfig::default();
     let validator = Validator::new(&parser, &repo, &config);
     let formatter = JsonFormatter::new();
+    let no_config = NoGitConfig;
+    let reader = PendingCommitReader::new(
+        &no_config,
+        crate::services::pending_commit_message_parser::PendingCommitMessageParser::new(&parser),
+        None,
+    );
     let deps = ValidateDeps {
         validator: &validator,
         git_client: git,
-        trailer_parser: &parser,
+        pending_commit_reader: &reader,
         formatter: &formatter,
         config_strict,
     };
@@ -279,19 +295,35 @@ fn strips_carriage_returns_only_before_line_breaks_and_at_the_end() {
 }
 
 #[test]
-fn splits_a_message_file_like_git_subject_and_body() {
+fn hook_mode_never_applies_the_empty_commit_rule_since_the_file_list_is_unknown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("MSG");
+    std::fs::write(&path, "feat: x\n\nLore-id: abcd1234\nConstraint: c\n").expect("write");
+    let git = MockGitClient::new();
+
+    let (result, _) =
+        run_validate_with_exit_code(&git, &["--commit-msg-file", path.to_str().unwrap()])
+            .expect("validates");
+
+    assert_eq!(result["summary"]["warnings"], 0, "{result}");
+}
+
+#[test]
+fn range_mode_applies_the_empty_commit_rule_to_a_commit_without_files() {
+    let git = MockGitClient::new();
+    git.set_log_result(vec![raw_commit()
+        .hash(&"e".repeat(40))
+        .trailers("Lore-id: abcd1234\nConstraint: c")
+        .files(&[])
+        .build()]);
+
+    let (result, code) = run_validate_with_exit_code(&git, &["--last", "1"]).expect("validates");
+
     assert_eq!(
-        split_commit_message("feat: x\r\n\r\nbody\r\n\r\nLore-id: abcd1234\r\n\r\n"),
-        ("feat: x".to_owned(), "body\n\nLore-id: abcd1234".to_owned())
+        result["results"][0]["issues"][0]["rule"],
+        "empty-commit-trailers"
     );
-    assert_eq!(
-        split_commit_message("feat: x\nno blank line"),
-        ("feat: x".to_owned(), "no blank line".to_owned())
-    );
-    assert_eq!(
-        split_commit_message("feat: x"),
-        ("feat: x".to_owned(), String::new())
-    );
+    assert_eq!(code, EXIT_CODE_VALIDATION_WARNINGS);
 }
 
 // ---- hook mode with CRLF line endings --------------------------------------

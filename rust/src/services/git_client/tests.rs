@@ -58,6 +58,19 @@ mod parse_log_output {
     }
 
     #[test]
+    fn marks_a_record_with_more_than_one_parent_as_a_merge() {
+        let out = format!(
+            "{}\x1F{HASH_B} {HASH_C}\x1E\n{}\x1F{HASH_C}\x1E",
+            record(HASH_A, "merge", "", "").trim_end_matches('\x1E'),
+            record(HASH_B, "plain", "", "").trim_end_matches('\x1E'),
+        );
+        let commits = ProcessGitClient::parse_log_output(&out);
+
+        assert!(commits[0].is_merge);
+        assert!(!commits[1].is_merge);
+    }
+
+    #[test]
     fn skips_records_with_too_few_fields() {
         let out = format!(
             "{HASH_A}\x1Fonly\x1Ftwo\x1E{}",
@@ -70,106 +83,60 @@ mod parse_log_output {
     }
 }
 
-mod parse_l_flag_output {
+mod follow_args {
     use super::*;
 
-    fn sample() -> String {
-        format!(
-            "commit {HASH_A}\n\
-             Author: Alice Example <alice@example.com>\n\
-             Date:   Wed Jan 15 10:00:00 2025 +0000\n\
-             \n\
-             \x20   feat(auth): add login flow\n\
-             \n\
-             \x20   Explains why the change was made.\n\
-             \x20   Second line of the body.\n\
-             \n\
-             \x20   Lore-id: a1b2c3d4\n\
-             \x20   Confidence: high\n\
-             \n\
-             diff --git a/src/auth.ts b/src/auth.ts\n\
-             --- a/src/auth.ts\n\
-             +++ b/src/auth.ts\n\
-             @@ -1,3 +1,4 @@\n\
-             +export const x = 1;\n\
-             \n\
-             commit {HASH_B}\n\
-             Author: Bob <bob@example.com>\n\
-             Date:   Tue Jan 14 09:00:00 2025 +0000\n\
-             \n\
-             \x20   chore: no trailers here\n\
-             \n\
-             \x20   Just a body paragraph.\n\
-             \n\
-             diff --git a/src/auth.ts b/src/auth.ts\n\
-             --- a/src/auth.ts\n\
-             +++ b/src/auth.ts\n\
-             @@ -1,2 +1,3 @@\n\
-             +const y = 2;\n"
-        )
+    fn owned(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| v.to_string()).collect()
     }
 
     #[test]
-    fn returns_empty_for_blank_output() {
-        assert!(ProcessGitClient::parse_l_flag_output("").is_empty());
-    }
+    fn moves_commit_filters_to_the_hash_pass_and_keeps_the_walk_and_pathspec() {
+        let query = split_follow_args(&owned(&[
+            "--extended-regexp",
+            "--grep=^Lore-id:",
+            "--author=dev",
+            "--since=2024-01-01",
+            "--follow",
+            "--max-count=5",
+            "--",
+            "src/a.ts",
+        ]));
 
-    #[test]
-    fn splits_blocks_on_commit_lines_and_extracts_header_fields() {
-        let commits = ProcessGitClient::parse_l_flag_output(&sample());
-
-        assert_eq!(commits.len(), 2);
-        assert_eq!(commits[0].hash, HASH_A);
-        assert_eq!(commits[0].author, "alice@example.com");
-        assert_eq!(commits[0].date, "Wed Jan 15 10:00:00 2025 +0000");
-        assert_eq!(commits[1].hash, HASH_B);
-        assert_eq!(commits[1].author, "bob@example.com");
-    }
-
-    #[test]
-    fn dedents_the_message_and_separates_subject_body_and_trailers() {
-        let commits = ProcessGitClient::parse_l_flag_output(&sample());
-
-        let first = &commits[0];
-        assert_eq!(first.subject, "feat(auth): add login flow");
         assert_eq!(
-            first.body,
-            "Explains why the change was made.\nSecond line of the body."
+            query.walk_args,
+            owned(&["--since=2024-01-01", "--follow", "--", "src/a.ts"])
         );
-        assert_eq!(first.trailers, "Lore-id: a1b2c3d4\nConfidence: high");
-        assert!(first.files_changed.is_empty());
-    }
-
-    #[test]
-    fn treats_last_paragraph_as_body_when_it_has_no_trailer_line() {
-        let commits = ProcessGitClient::parse_l_flag_output(&sample());
-
-        let second = &commits[1];
-        assert_eq!(second.subject, "chore: no trailers here");
-        assert_eq!(second.body, "Just a body paragraph.");
-        assert_eq!(second.trailers, "");
-    }
-
-    #[test]
-    fn handles_subject_only_messages() {
-        let out = format!(
-            "commit {HASH_C}\nAuthor: Carol <carol@example.com>\nDate:   Mon Jan 13 08:00:00 2025 +0000\n\n    fix: subject only\n\ndiff --git a/f b/f\n"
+        assert_eq!(
+            query.filter_args,
+            owned(&["--extended-regexp", "--grep=^Lore-id:", "--author=dev"])
         );
-        let commits = ProcessGitClient::parse_l_flag_output(&out);
-
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].subject, "fix: subject only");
-        assert_eq!(commits[0].body, "");
-        assert_eq!(commits[0].trailers, "");
+        assert_eq!(query.max_count, Some(5));
     }
 
     #[test]
-    fn ignores_leading_noise_before_the_first_commit_block() {
-        let out = format!("warning: something\n{}", sample());
-        let commits = ProcessGitClient::parse_l_flag_output(&out);
+    fn reads_every_max_count_spelling() {
+        for args in [
+            owned(&["-n", "3", "--follow"]),
+            owned(&["-n3", "--follow"]),
+            owned(&["--max-count=3", "--follow"]),
+        ] {
+            let query = split_follow_args(&args);
+            assert_eq!(query.max_count, Some(3), "{args:?}");
+            assert_eq!(query.walk_args, owned(&["--follow"]), "{args:?}");
+        }
+        let trailing = split_follow_args(&owned(&["--follow", "-n"]));
+        assert_eq!(trailing.max_count, None);
+        assert_eq!(trailing.walk_args, owned(&["--follow", "-n"]));
+    }
 
-        assert_eq!(commits.len(), 2);
-        assert_eq!(commits[0].hash, HASH_A);
+    #[test]
+    fn has_git_flag_ignores_the_pathspec_and_matches_stuck_values() {
+        assert!(has_git_flag(&owned(&["--follow", "--", "a"]), "--follow"));
+        assert!(!has_git_flag(&owned(&["--", "--follow"]), "--follow"));
+        assert!(has_git_flag(&owned(&["-L1,2:a.ts"]), "-L"));
+        assert!(has_git_flag(&owned(&["--max-count=1"]), "--max-count"));
+        assert!(!has_git_flag(&owned(&["--followx"]), "--follow"));
     }
 }
 
@@ -256,13 +223,11 @@ mod parse_files_changed_output {
     #[test]
     fn returns_empty_map_for_blank_output() {
         assert!(ProcessGitClient::parse_files_changed_output("").is_empty());
-        assert!(ProcessGitClient::parse_files_changed_output(" \n").is_empty());
     }
 
     #[test]
-    fn maps_each_hash_to_its_file_list() {
-        let out =
-            format!("\x1E{HASH_A}\n\nsrc/auth.ts\nsrc/index.ts\n\n\x1E{HASH_B}\n\nREADME.md\n");
+    fn maps_each_hash_to_its_nul_terminated_file_list() {
+        let out = format!("\x1E{HASH_A}\0\nsrc/auth.ts\0src/index.ts\0\x1E{HASH_B}\0\nREADME.md\0");
         let map = ProcessGitClient::parse_files_changed_output(&out);
 
         assert_eq!(map.len(), 2);
@@ -275,7 +240,7 @@ mod parse_files_changed_output {
 
     #[test]
     fn records_merge_commits_with_no_diff_as_empty_lists() {
-        let out = format!("\x1E{HASH_A}\n\x1E{HASH_B}\n\nsrc/a.ts\n");
+        let out = format!("\x1E{HASH_A}\0\x1E{HASH_B}\0\nsrc/a.ts\0");
         let map = ProcessGitClient::parse_files_changed_output(&out);
 
         assert_eq!(map[HASH_A], Vec::<String>::new());
@@ -283,11 +248,18 @@ mod parse_files_changed_output {
     }
 
     #[test]
-    fn drops_blank_lines_between_file_names() {
-        let out = format!("\x1E{HASH_C}\n\na.ts\n\nb.ts\n\n\n");
+    fn keeps_paths_with_newlines_tabs_and_non_ascii_bytes_verbatim() {
+        let out = format!("\x1E{HASH_C}\0\nline\nbreak.ts\0tab\there.ts\0caf\u{e9}.ts\0");
         let map = ProcessGitClient::parse_files_changed_output(&out);
 
-        assert_eq!(map[HASH_C], vec!["a.ts".to_owned(), "b.ts".to_owned()]);
+        assert_eq!(
+            map[HASH_C],
+            vec![
+                "line\nbreak.ts".to_owned(),
+                "tab\there.ts".to_owned(),
+                "caf\u{e9}.ts".to_owned()
+            ]
+        );
     }
 }
 
@@ -304,7 +276,7 @@ mod log_args {
     fn log_format_uses_hex_escaped_separators() {
         assert!(LOG_FORMAT.contains("%x1F"));
         assert!(LOG_FORMAT.ends_with("%x1E"));
-        assert_eq!(LOG_FORMAT.matches("%x1F").count(), 5);
+        assert_eq!(LOG_FORMAT.matches("%x1F").count(), 6);
     }
 
     fn owned(values: &[&str]) -> Vec<String> {

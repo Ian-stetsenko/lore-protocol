@@ -54,9 +54,12 @@ impl Harness {
         let repo = AtomRepository::new(&self.git, &parser, Vec::new());
         let resolver = SupersessionResolver::new();
         let formatter = JsonFormatter::new();
+        let path_resolver = crate::services::path_resolver::PathResolver::new();
         let deps = LogDeps {
             atom_repository: &repo,
             supersession_resolver: &resolver,
+            path_resolver: &path_resolver,
+            git_client: &self.git,
             formatter: &formatter,
         };
         let mut err = Vec::new();
@@ -258,4 +261,90 @@ fn compact_drops_the_heavy_fields_in_json() {
 
     assert_eq!(out["meta"]["compact"], true);
     assert!(out["results"][0].get("files_changed").is_none());
+}
+
+// ---- log-follow-renames.test.ts -----------------------------------------------
+
+mod follow_renames {
+    use super::*;
+    use crate::interfaces::git_client::HeadObjectType;
+
+    fn run_err(args: &[&str], head: Option<HeadObjectType>) -> LoreError {
+        let mut h = Harness::new(Vec::new(), Vec::new());
+        h.git.set_head_path_type(move |_| Ok(head));
+        let parser = TrailerParser::new();
+        let repo = AtomRepository::new(&h.git, &parser, Vec::new());
+        let resolver = SupersessionResolver::new();
+        let formatter = JsonFormatter::new();
+        let path_resolver = crate::services::path_resolver::PathResolver::new();
+        let deps = LogDeps {
+            atom_repository: &repo,
+            supersession_resolver: &resolver,
+            path_resolver: &path_resolver,
+            git_client: &h.git,
+            formatter: &formatter,
+        };
+        let mut err = Vec::new();
+        let mut io = Io::new(&mut h.out, &mut err);
+        let error = run(&parse(args), &deps, &mut io).expect_err("usage error");
+        assert_eq!(h.git.log_call_count(), 0, "no git walk before validation");
+        error
+    }
+
+    #[test]
+    fn follows_one_file_through_git_log_follow() {
+        let mut h = Harness::new(Vec::new(), Vec::new());
+        h.run(&["src/a.js", "--follow-renames"]);
+        let (args, _) = h.first_log_args();
+        assert_eq!(&args[args.len() - 3..], &["--follow", "--", "src/a.js"]);
+        assert_eq!(h.superseding_walks(), 1);
+    }
+
+    #[test]
+    fn passes_paths_through_unchanged_without_the_flag() {
+        let mut h = Harness::new(Vec::new(), Vec::new());
+        h.run(&["src/a.js", "src/b.js"]);
+        assert_eq!(h.first_log_args().0, vec!["--", "src/a.js", "src/b.js"]);
+        assert!(h
+            .git
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, crate::test_support::GitCall::HeadPathType(_))));
+    }
+
+    #[test]
+    fn requires_exactly_one_path() {
+        for args in [
+            vec!["--follow-renames"],
+            vec!["src/a.js", "src/b.js", "--follow-renames"],
+        ] {
+            assert_eq!(
+                run_err(&args, None).to_string(),
+                "--follow-renames takes exactly one path (git can follow one file).",
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_line_range() {
+        assert_eq!(
+            run_err(&["src/main.js:3", "--follow-renames"], None).to_string(),
+            "lore log takes paths; use lore context <file:line>"
+        );
+    }
+
+    #[test]
+    fn rejects_directories_and_globs() {
+        for (path, kind) in [("src/", "a directory"), ("src/*.js", "a glob pattern")] {
+            assert_eq!(
+                run_err(&[path, "--follow-renames"], None).to_string(),
+                format!("--follow-renames needs one file; \"{path}\" is {kind}. git can only follow renames of a single file.")
+            );
+        }
+        assert_eq!(
+            run_err(&["src", "--follow-renames"], Some(HeadObjectType::Tree)).to_string(),
+            "--follow-renames needs one file; \"src\" is a directory. git can only follow renames of a single file."
+        );
+    }
 }

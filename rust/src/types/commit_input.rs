@@ -100,6 +100,8 @@ pub struct CommitCommandOptions {
     pub no_edit: bool,
     /// Mode flag (not input): skip the Lore-id reference resolution gate.
     pub no_verify_refs: bool,
+    /// Mode flag (not input): `--allow-empty`, a commit that changes no files.
+    pub allow_empty: bool,
     pub file: Option<PathBuf>,
     pub interactive: bool,
     pub intent: Option<String>,

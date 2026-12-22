@@ -262,7 +262,8 @@ fn bypasses_the_repository_on_the_amend_no_edit_path() {
             String::new(),
             CommitOptions {
                 amend: true,
-                no_edit: true
+                no_edit: true,
+                allow_empty: false
             }
         )]
     );

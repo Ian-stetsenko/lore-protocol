@@ -6,6 +6,7 @@
 //!    Depends-on are warnings, dangling Related are info.
 //! 4. No dependencies on superseded atoms without a live successor.
 //! 5. The commit-msg hook matches what `lore hooks install` would write.
+//! 6. No active decision atom only touches files gone from HEAD.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -20,7 +21,7 @@ use crate::services::atom_repository::{AtomRepository, FindAllOptions};
 use crate::services::supersession_resolver::SupersessionResolver;
 use crate::types::domain::{LoreAtom, SupersessionStatus, TrailerKey};
 use crate::types::output::{DoctorCheck, DoctorStatus, DoctorSummary, FormattableDoctorResult};
-use crate::util::constants::{is_valid_lore_id, EXIT_CODE_VALIDATION_ERROR};
+use crate::util::constants::{is_valid_lore_id, DECISION_TRAILER_KEYS, EXIT_CODE_VALIDATION_ERROR};
 use crate::util::{LoreError, Result};
 
 /// Atom scan limit for health checks, bounding runtime on large repos.
@@ -61,6 +62,11 @@ pub fn run(args: &DoctorArgs, deps: &DoctorDeps<'_>, io: &mut Io<'_>) -> Result<
         deps.supersession_resolver,
     ));
     checks.push(check_commit_msg_hook(deps.hook_installer, deps.git_client)?);
+    checks.push(check_orphaned_atoms(
+        &all_atoms,
+        deps.supersession_resolver,
+        deps.git_client,
+    )?);
 
     let mut summary = DoctorSummary::default();
     for check in &checks {
@@ -148,6 +154,97 @@ fn check_commit_msg_hook(
         message: message.to_owned(),
         details: Vec::new(),
     })
+}
+
+const ORPHAN_CHECK_NAME: &str = "Orphaned atoms";
+
+/// Files listed per orphaned atom before the rest collapse into "(+N more)".
+const ORPHAN_DETAIL_FILE_LIMIT: usize = 3;
+
+/// Flag active atoms carrying decisions (Constraint, Rejected, Directive)
+/// whose changed files are all absent from HEAD: path queries on current
+/// files never surface them. A renamed-away file counts as gone. Info only,
+/// so the exit code is unaffected. Only a git failure to list HEAD skips the
+/// check; any other error propagates.
+fn check_orphaned_atoms(
+    atoms: &[LoreAtom],
+    supersession_resolver: &SupersessionResolver,
+    git_client: &dyn GitClient,
+) -> Result<DoctorCheck> {
+    let supersession_map = supersession_resolver.resolve(atoms);
+    let candidates: Vec<LoreAtom> = supersession_resolver
+        .filter_active(atoms, &supersession_map)
+        .into_iter()
+        .filter(|atom| {
+            !atom.files_changed.is_empty() && atom.trailers.has_any_value(&DECISION_TRAILER_KEYS)
+        })
+        .collect();
+
+    let clean_check = || DoctorCheck {
+        name: ORPHAN_CHECK_NAME.to_owned(),
+        status: DoctorStatus::Ok,
+        message: "No active atoms are orphaned".to_owned(),
+        details: Vec::new(),
+    };
+    // Decision-free corpora never pay the HEAD tree listing.
+    if candidates.is_empty() {
+        return Ok(clean_check());
+    }
+
+    let head_files = match git_client.list_head_files() {
+        Ok(files) => files,
+        Err(LoreError::Git(_)) => {
+            return Ok(DoctorCheck {
+                name: format!("{ORPHAN_CHECK_NAME} (skipped)"),
+                status: DoctorStatus::Warning,
+                message: "orphan check skipped: HEAD tree unavailable".to_owned(),
+                details: Vec::new(),
+            })
+        }
+        Err(err) => return Err(err),
+    };
+
+    let orphaned: Vec<&LoreAtom> = candidates
+        .iter()
+        .filter(|atom| {
+            atom.files_changed
+                .iter()
+                .all(|file| !head_files.contains(file))
+        })
+        .collect();
+    if orphaned.is_empty() {
+        return Ok(clean_check());
+    }
+
+    Ok(DoctorCheck {
+        name: ORPHAN_CHECK_NAME.to_owned(),
+        status: DoctorStatus::Info,
+        message: format!(
+            "{} active atom(s) with constraints, rejected alternatives or directives only touch files no longer at HEAD",
+            orphaned.len()
+        ),
+        details: orphaned.into_iter().map(format_orphan_detail).collect(),
+    })
+}
+
+fn format_orphan_detail(atom: &LoreAtom) -> String {
+    let shown = atom
+        .files_changed
+        .iter()
+        .take(ORPHAN_DETAIL_FILE_LIMIT)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let hidden = atom
+        .files_changed
+        .len()
+        .saturating_sub(ORPHAN_DETAIL_FILE_LIMIT);
+    let suffix = if hidden > 0 {
+        format!(" (+{hidden} more)")
+    } else {
+        String::new()
+    };
+    format!("Atom {} ({}): {shown}{suffix}", atom.lore_id, atom.intent)
 }
 
 fn check_config(config_loader: &dyn ConfigLoader, cwd: &Path) -> DoctorCheck {

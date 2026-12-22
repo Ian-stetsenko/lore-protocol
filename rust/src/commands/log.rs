@@ -3,21 +3,37 @@
 
 use crate::cli::LogArgs;
 use crate::commands::helpers::build_query_meta::build_query_meta;
+use crate::commands::helpers::follow_renames::resolve_follow_renames_args;
 use crate::commands::{Io, EXIT_OK};
+use crate::interfaces::git_client::GitClient;
 use crate::interfaces::output_formatter::OutputFormatter;
 use crate::services::atom_repository::{AtomRepository, FindAllOptions};
+use crate::services::path_resolver::PathResolver;
 use crate::services::supersession_resolver::SupersessionResolver;
 use crate::types::output::{FormattableQueryResult, OutputDetail, VisibleTrailers};
-use crate::types::query::{PathQueryOptions, QueryResult, ResultTargetType};
-use crate::util::Result;
+use crate::types::query::{PathQueryOptions, QueryResult, ResultTargetType, TargetType};
+use crate::util::{LoreError, Result};
 
 pub struct LogDeps<'a> {
     pub atom_repository: &'a AtomRepository<'a>,
     pub supersession_resolver: &'a SupersessionResolver,
+    /// Resolves the single `--follow-renames` path.
+    pub path_resolver: &'a PathResolver,
+    /// Asks HEAD whether a `--follow-renames` path is a directory.
+    pub git_client: &'a dyn GitClient,
     pub formatter: &'a dyn OutputFormatter,
 }
 
 pub fn run(args: &LogArgs, deps: &LogDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
+    // Validated before any git log walk starts.
+    let path_args = if args.follow_renames {
+        resolve_single_path_follow_args(&args.paths, deps)?
+    } else {
+        std::iter::once("--".to_owned())
+            .chain(args.paths.iter().cloned())
+            .collect()
+    };
+
     let atoms = if args.paths.is_empty() {
         deps.atom_repository.find_all(&FindAllOptions {
             since: args.since.clone(),
@@ -31,10 +47,8 @@ pub fn run(args: &LogArgs, deps: &LogDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
             since: args.since.clone(),
             ..PathQueryOptions::default()
         };
-        let mut git_args: Vec<String> = vec!["--".to_owned()];
-        git_args.extend(args.paths.iter().cloned());
         deps.atom_repository
-            .find_by_target(&git_args, &query_options)?
+            .find_by_target(&path_args, &query_options)?
     };
 
     // Show everything, including superseded atoms. Narrowed queries (paths,
@@ -79,6 +93,23 @@ pub fn run(args: &LogArgs, deps: &LogDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
     };
     io.print(&deps.formatter.format_query_result(&formattable))?;
     Ok(EXIT_OK)
+}
+
+/// git log arguments for `lore log --follow-renames <path>`: exactly one
+/// file path, not a line range. Fails with exit 1 otherwise.
+fn resolve_single_path_follow_args(paths: &[String], deps: &LogDeps<'_>) -> Result<Vec<String>> {
+    let [path] = paths else {
+        return Err(LoreError::new(
+            "--follow-renames takes exactly one path (git can follow one file).",
+        ));
+    };
+    let target = deps.path_resolver.parse_target(path);
+    if target.target_type == TargetType::LineRange {
+        return Err(LoreError::new(
+            "lore log takes paths; use lore context <file:line>",
+        ));
+    }
+    resolve_follow_renames_args(&target, deps.path_resolver, deps.git_client)
 }
 
 #[cfg(test)]

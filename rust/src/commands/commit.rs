@@ -2,7 +2,8 @@
 //!
 //! Input sources, by priority: `-i` interactive, `--file <json>`, flags
 //! (`--intent` ...), JSON on stdin. `--amend` preserves the existing Lore-id;
-//! `--amend --no-edit` passes straight through to git. Reference trailers
+//! `--amend --no-edit` passes straight through to git. `--allow-empty`
+//! permits a commit that changes no files (e.g. retiring atoms). Reference trailers
 //! must resolve on some ref unless `--no-verify-refs` is passed.
 
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use crate::commands::{Io, EXIT_OK};
 use crate::interfaces::git_client::{CommitOptions, GitClient};
 use crate::interfaces::output_formatter::{ErrorMessage, OutputFormatter};
 use crate::services::atom_repository::AtomRepository;
-use crate::services::commit_builder::CommitBuilder;
+use crate::services::commit_builder::{CommitBuilder, CommitValidationContext};
 use crate::services::commit_input_resolver::CommitInputResolver;
 use crate::services::head_lore_id_reader::HeadLoreIdReader;
 use crate::types::commit_input::{CommitCommandOptions, CommitInput};
@@ -57,6 +58,7 @@ pub fn run(args: &CommitArgs, deps: &CommitDeps<'_>, io: &mut Io<'_>) -> Result<
             CommitOptions {
                 amend: true,
                 no_edit: true,
+                allow_empty: options.allow_empty,
             },
         )?;
         let message = match &lore_id {
@@ -70,10 +72,8 @@ pub fn run(args: &CommitArgs, deps: &CommitDeps<'_>, io: &mut Io<'_>) -> Result<
         return Ok(EXIT_OK);
     }
 
-    // Staged-changes guard (skipped when amending)
-    if !options.amend && !deps.git_client.has_staged_changes() {
-        return Err(LoreError::NoStagedChanges);
-    }
+    // Staged-changes guard (before any input is read); --allow-empty lifts it
+    let empty_commit = detect_empty_commit(&options, deps.git_client)?;
 
     // Existing Lore-id when amending
     let existing_lore_id = if options.amend {
@@ -85,7 +85,9 @@ pub fn run(args: &CommitArgs, deps: &CommitDeps<'_>, io: &mut Io<'_>) -> Result<
     // Resolve input, then validate format and references as one batched
     // pass: malformed and unresolvable ids fail together, once.
     let input = deps.commit_input_resolver.resolve(&options)?;
-    let mut issues = deps.commit_builder.validate(&input);
+    let mut issues = deps
+        .commit_builder
+        .validate_with(&input, CommitValidationContext { empty_commit });
     if !options.no_verify_refs {
         issues.extend(check_references(&input, deps)?);
     }
@@ -121,6 +123,7 @@ pub fn run(args: &CommitArgs, deps: &CommitDeps<'_>, io: &mut Io<'_>) -> Result<
         CommitOptions {
             amend: options.amend,
             no_edit: false,
+            allow_empty: options.allow_empty,
         },
     )?;
 
@@ -134,6 +137,26 @@ pub fn run(args: &CommitArgs, deps: &CommitDeps<'_>, io: &mut Io<'_>) -> Result<
         Some(&success_data(&result.hash, Some(&built.lore_id), &warnings)),
     ))?;
     Ok(EXIT_OK)
+}
+
+/// Enforce the staged-changes guard and report whether the commit will
+/// change no files. Without `--allow-empty` a new commit needs staged
+/// changes; an amend without it is never treated as empty (git itself
+/// refuses to amend into an empty commit). With `--allow-empty` and nothing
+/// staged, an amend is empty when HEAD changes no files (a root HEAD lists
+/// its files; a merge HEAD lists none, so amending one gets the warning).
+fn detect_empty_commit(options: &CommitCommandOptions, git: &dyn GitClient) -> Result<bool> {
+    if !options.amend {
+        let has_staged = git.has_staged_changes();
+        if !has_staged && !options.allow_empty {
+            return Err(LoreError::NoStagedChanges);
+        }
+        return Ok(!has_staged);
+    }
+    if !options.allow_empty || git.has_staged_changes() {
+        return Ok(false);
+    }
+    Ok(git.files_changed("HEAD")?.is_empty())
 }
 
 /// `reference-resolves` issues for reference ids that resolve on no ref.

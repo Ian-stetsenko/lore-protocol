@@ -530,6 +530,7 @@ fn commit_reports_the_hash_of_an_amend_no_edit() {
             CommitOptions {
                 amend: true,
                 no_edit: true,
+                allow_empty: false,
             },
         );
     });

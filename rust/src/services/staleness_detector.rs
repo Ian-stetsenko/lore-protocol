@@ -166,7 +166,7 @@ impl<'a> StalenessDetector<'a> {
     }
 
     /// Precompute every drift count in one bulk git pass when the client
-    /// supports it, avoiding O(atoms * files) serial `rev-list --count`
+    /// supports it, avoiding O(atoms * files) serial per-file `count_commits_since`
     /// spawns. A failed batch falls back to per-file counts rather than
     /// silently dropping drift.
     fn batch_drift_counts(&self, atoms: &[LoreAtom]) -> BatchDriftCounts {

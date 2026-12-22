@@ -6,15 +6,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use crate::interfaces::git_client::{
-    drift_query_key, BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, LogOptions,
-    RawCommit,
+    drift_query_key, BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, HeadObjectType,
+    LogOptions, RawCommit, GIT_FOLLOW_ARG,
 };
+use crate::interfaces::git_config_reader::GitConfigReader;
 use crate::util::{LoreError, Result};
 
 /// Field separator: ASCII Unit Separator (0x1F). Delimits fields within a
@@ -26,8 +27,52 @@ const FIELD_SEP: char = '\x1F';
 const RECORD_SEP: char = '\x1E';
 
 /// Git log format using git's `%xNN` hex escapes.
-/// Fields: hash, ISO date, author email, subject, body, trailers.
-const LOG_FORMAT: &str = "%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E";
+/// Fields: hash, ISO date, author email, subject, body, trailers, parents.
+const LOG_FORMAT: &str = "%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1F%P%x1E";
+
+/// `git config --get` exits 1 when the key is not set.
+const GIT_CONFIG_KEY_NOT_SET_EXIT_CODE: i32 = 1;
+
+/// Config pinned on the git calls whose output this client parses (see
+/// [`PINNED_SUBCOMMANDS`]), as leading `-c` pairs, so a user's settings
+/// cannot change that output:
+/// - `diff.relative=false`: `diff.relative = true` would make `--name-only`
+///   paths cwd-relative and drop files outside cwd from a subdirectory.
+/// - `log.follow=false`: `log.follow = true` turns every single-path log
+///   into `--follow`, which rejects `--full-diff` and silently follows
+///   renames. An explicit `--follow` (`--follow-renames`) still works.
+/// - `log.showRoot=true`: with `false`, a root commit lists no changed files.
+/// - `log.showSignature=false`: signature checks print gpg lines between the
+///   formatted records.
+/// - `i18n.logOutputEncoding=UTF-8`: output is decoded as UTF-8.
+const PINNED_CONFIG: [&str; 10] = [
+    "-c",
+    "diff.relative=false",
+    "-c",
+    "log.follow=false",
+    "-c",
+    "log.showRoot=true",
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "i18n.logOutputEncoding=UTF-8",
+];
+
+/// Subcommands that get [`PINNED_CONFIG`]: the read commands whose output is
+/// parsed. `commit` is deliberately absent: git exports `-c` settings to the
+/// hooks it runs, so pinning it would change the config a user's hooks see.
+const PINNED_SUBCOMMANDS: [&str; 5] = ["log", "diff", "diff-tree", "ls-tree", "blame"];
+
+/// `git log` options that decide which commits count as drift, shared by the
+/// batch and per-file drift counts so the two cannot disagree. This `-c`
+/// follows the `log` subcommand: it is the combined-diff option, which lists
+/// a merge's file only when the result differs from every parent.
+const DRIFT_DIFF_ARGS: [&str; 3] = ["-c", "--name-only", "--no-renames"];
+
+/// Path listings are read NUL-terminated (`-z`): git then prints every path
+/// as is, with no `core.quotePath` C-quoting, so stored paths are the real
+/// file names.
+const NUL: char = '\0';
 
 /// Git-level pre-filter for Lore commits ([`LogOptions::lore_only`]).
 /// `--grep` is line-oriented, so the pattern anchors on a trailer-looking
@@ -56,6 +101,44 @@ const SUPERSEDES_ONLY_ARGS: [&str; 3] = [
 /// Flags that AND the scope grep with the Lore-id pre-filter, case-insensitively.
 const SCOPE_GREP_FLAGS: [&str; 3] = ["--all-match", "--extended-regexp", "--regexp-ignore-case"];
 
+/// Hashes per `git log --no-walk` call in the by-hash passes. 500 hashes of
+/// 41 characters stay well under the 32,767-character Windows command line.
+const NO_WALK_HASH_CHUNK: usize = 500;
+
+/// `git log` options that select commits by message or identity. git applies
+/// them before `--follow` tracks a rename, so under `--follow` they move from
+/// the rename walk to the `--no-walk` pass over its hashes.
+const COMMIT_FILTER_OPTIONS: [&str; 11] = [
+    "--all-match",
+    "--invert-grep",
+    "--extended-regexp",
+    "-E",
+    "--regexp-ignore-case",
+    "-i",
+    "--fixed-strings",
+    "-F",
+    "--basic-regexp",
+    "--perl-regexp",
+    "-P",
+];
+const COMMIT_FILTER_PREFIXES: [&str; 3] = ["--grep=", "--author=", "--committer="];
+
+/// `--max-count=<n>` and `-n<n>`; `-n <n>` is handled as a pair.
+static MAX_COUNT_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:--max-count=|-n)([0-9]+)$").expect("valid regex"));
+
+/// A full SHA-1 or SHA-256 commit hash.
+static FULL_HASH_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$").expect("valid regex"));
+
+/// Path spellings that always name a directory: `.`, `..` or ending in one.
+static DOT_DIRECTORY_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\\/])\.\.?[\\/]?$").expect("valid regex"));
+
+/// Blame porcelain header: a 40-hex commit hash at the start of a block.
+static BLAME_HASH_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([0-9a-f]{40})\s").expect("valid regex"));
+
 /// Escape regex metacharacters for a POSIX ERE `--grep` pattern. Escaping
 /// any other character is undefined behaviour in POSIX, so only these are.
 fn escape_ere(value: &str) -> String {
@@ -69,23 +152,126 @@ fn escape_ere(value: &str) -> String {
     escaped
 }
 
-/// Blame porcelain header: a 40-hex commit hash at the start of a block.
-static BLAME_HASH_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([0-9a-f]{40})\s").expect("valid regex"));
+/// One `--format=%x1E<header> -z --name-only` record: its header and files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PathRecord {
+    pub header: String,
+    pub files: Vec<String>,
+}
 
-/// Start of a commit block in default-format `git log` output.
-static COMMIT_BLOCK_START: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^commit [0-9a-f]{40}").expect("valid regex"));
-static COMMIT_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^commit ([0-9a-f]{40})").expect("valid regex"));
-static AUTHOR_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^Author:\s+.*<(.+?)>").expect("valid regex"));
-static DATE_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^Date:\s+(.+)$").expect("valid regex"));
-static PARAGRAPH_BREAK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\n\n+").expect("valid regex"));
-static TRAILER_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9-]*:\s+").expect("valid regex"));
+/// Parse `git log -z --name-only --format=%x1E<header>` output. With `-z`
+/// git ends each header and each path with NUL and puts one newline before
+/// a commit's first path, so the stream splits into NUL-separated tokens
+/// where a token starting with 0x1E opens a record. Commits without files
+/// (merges, empty commits) are records with no files.
+pub(crate) fn parse_path_records(stdout: &str) -> Vec<PathRecord> {
+    let mut records: Vec<PathRecord> = Vec::new();
+    for token in stdout.split(NUL) {
+        if let Some(header) = token.strip_prefix(RECORD_SEP) {
+            records.push(PathRecord {
+                header: header.to_owned(),
+                files: Vec::new(),
+            });
+            continue;
+        }
+        let Some(current) = records.last_mut() else {
+            continue;
+        };
+        if token.is_empty() {
+            continue;
+        }
+        let file = if current.files.is_empty() {
+            token.strip_prefix('\n').unwrap_or(token)
+        } else {
+            token
+        };
+        current.files.push(file.to_owned());
+    }
+    records
+}
+
+/// Split NUL-terminated `-z` path output into paths.
+fn split_nul_paths(stdout: &str) -> Vec<String> {
+    stdout
+        .split(NUL)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `flag` appears among the options of a git argument list, i.e.
+/// before any `--` pathspec separator. Matches the bare flag and its stuck
+/// value forms (`--flag=x`, `-Lx`).
+pub(crate) fn has_git_flag(args: &[String], flag: &str) -> bool {
+    let options = match args.iter().position(|a| a == "--") {
+        Some(index) => &args[..index],
+        None => args,
+    };
+    let stuck_prefix = if flag.starts_with("--") {
+        format!("{flag}=")
+    } else {
+        flag.to_owned()
+    };
+    options
+        .iter()
+        .any(|arg| arg == flag || arg.starts_with(&stuck_prefix))
+}
+
+/// Rename-walk arguments split from the commit filters git must not see first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FollowQuery {
+    pub walk_args: Vec<String>,
+    pub filter_args: Vec<String>,
+    pub max_count: Option<usize>,
+}
+
+/// Split `--follow` log args into the rename walk (revisions, dates,
+/// pathspec), the commit filters (`--grep`, `--author`, their modifiers) and
+/// `--max-count`, which counts commits that pass the filters.
+pub(crate) fn split_follow_args(args: &[String]) -> FollowQuery {
+    let separator = args.iter().position(|a| a == "--");
+    let (options, pathspec) = match separator {
+        Some(index) => (&args[..index], &args[index..]),
+        None => (args, &args[args.len()..]),
+    };
+    let mut walk_args: Vec<String> = Vec::new();
+    let mut filter_args: Vec<String> = Vec::new();
+    let mut max_count: Option<usize> = None;
+
+    let mut index = 0;
+    while index < options.len() {
+        let arg = &options[index];
+        let paired = if arg == "-n" {
+            options.get(index + 1)
+        } else {
+            None
+        };
+        let candidate = match paired {
+            Some(count) => format!("-n{count}"),
+            None => arg.clone(),
+        };
+        if let Some(caps) = MAX_COUNT_PATTERN.captures(&candidate) {
+            max_count = Some(caps[1].parse().unwrap_or(usize::MAX));
+            if paired.is_some() {
+                index += 1;
+            }
+        } else if COMMIT_FILTER_OPTIONS.contains(&arg.as_str())
+            || COMMIT_FILTER_PREFIXES.iter().any(|p| arg.starts_with(p))
+        {
+            filter_args.push(arg.clone());
+        } else {
+            walk_args.push(arg.clone());
+        }
+        index += 1;
+    }
+
+    walk_args.extend_from_slice(pathspec);
+    FollowQuery {
+        walk_args,
+        filter_args,
+        max_count,
+    }
+}
 
 /// [`GitClient`] implementation that spawns the `git` binary.
 #[derive(Debug, Clone, Default)]
@@ -100,31 +286,41 @@ impl ProcessGitClient {
         ProcessGitClient { cwd }
     }
 
-    /// Run `git <args>` and return stdout. Non-zero exit or spawn failure
-    /// becomes `LoreError::Git("git <first-arg> failed: <stderr>")`.
-    fn exec(&self, args: &[&str]) -> Result<String> {
+    /// Spawn `git <pins> <args>` and return its raw output. Read commands
+    /// whose output is parsed get [`PINNED_CONFIG`].
+    fn spawn(&self, args: &[&str]) -> Result<Output> {
         let first = args.first().copied().unwrap_or("");
         let mut cmd = Command::new("git");
+        if PINNED_SUBCOMMANDS.contains(&first) {
+            cmd.args(PINNED_CONFIG);
+        }
         cmd.args(args).stdin(Stdio::null());
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
+        cmd.output()
+            .map_err(|e| LoreError::git(format!("git {first} failed: {e}")))
+    }
 
-        let output = cmd
-            .output()
-            .map_err(|e| LoreError::git(format!("git {first} failed: {e}")))?;
-
+    /// Run `git <args>` and return stdout. Non-zero exit or spawn failure
+    /// becomes `LoreError::Git("git <subcommand> failed: <stderr>")`.
+    fn exec(&self, args: &[&str]) -> Result<String> {
+        let first = args.first().copied().unwrap_or("");
+        let output = self.spawn(args)?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let detail = if stderr.trim().is_empty() {
-                output.status.to_string()
-            } else {
-                stderr.into_owned()
-            };
-            return Err(LoreError::git(format!("git {first} failed: {detail}")));
+            return Err(Self::failure(first, &output));
         }
-
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn failure(subcommand: &str, output: &Output) -> LoreError {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if stderr.trim().is_empty() {
+            output.status.to_string()
+        } else {
+            stderr.into_owned()
+        };
+        LoreError::git(format!("git {subcommand} failed: {detail}"))
     }
 
     /// The `git log` arguments after the [`LogOptions`] pre-filters: the
@@ -137,7 +333,6 @@ impl ProcessGitClient {
         if options.supersedes_only {
             effective_args.extend(SUPERSEDES_ONLY_ARGS.map(str::to_owned));
         }
-
         // Conventional-commit scope pushdown: git skips commits whose message
         // never mentions "(scope)" at all. Coarse by design; `--all-match`
         // ANDs it with the Lore-id pre-filter instead of git's default OR.
@@ -152,39 +347,109 @@ impl ProcessGitClient {
         effective_args
     }
 
+    fn read_commits(
+        &self,
+        args: &[String],
+        is_follow: bool,
+        has_l_flag: bool,
+    ) -> Result<Vec<RawCommit>> {
+        if is_follow {
+            return self.log_following_renames(args);
+        }
+        if has_l_flag {
+            return self.log_line_range(args);
+        }
+        let format_arg = format!("--format={LOG_FORMAT}");
+        let mut full: Vec<&str> = vec!["log", &format_arg];
+        full.extend(args.iter().map(String::as_str));
+        Ok(Self::parse_log_output(&self.exec(&full)?))
+    }
+
+    /// `git log --follow` in two steps. git applies `--grep` and `--author`
+    /// before `--follow` tracks a rename, so a rename commit they drop hides
+    /// every commit made under the file's earlier names. The walk therefore
+    /// lists hashes with no commit filters, and a `--no-walk=unsorted` pass
+    /// over those hashes applies the filters in walk order; `--max-count`
+    /// then counts the commits that passed.
+    fn log_following_renames(&self, args: &[String]) -> Result<Vec<RawCommit>> {
+        let query = split_follow_args(args);
+        let mut walk: Vec<&str> = vec!["log", "--format=%H"];
+        walk.extend(query.walk_args.iter().map(String::as_str));
+        let stdout = self.exec(&walk)?;
+        let hashes: Vec<&str> = stdout.split('\n').filter(|l| !l.is_empty()).collect();
+        self.read_commits_by_hash(&hashes, &query.filter_args, query.max_count)
+    }
+
+    /// `git log -L` in two steps: the `-L` walk prints only a hash record per
+    /// commit (`-s` drops the patch), and the commits are read by hash with
+    /// [`LOG_FORMAT`]. git's default `-L` output follows user settings, so it
+    /// is never parsed.
+    fn log_line_range(&self, args: &[String]) -> Result<Vec<RawCommit>> {
+        let mut walk: Vec<&str> = vec!["log", "-s", "--format=%x1E%H"];
+        walk.extend(args.iter().map(String::as_str));
+        let stdout = self.exec(&walk)?;
+        // Each record starts with its hash line; anything after it (a patch,
+        // on a git that ignores -s with -L) is skipped.
+        let hashes: Vec<&str> = stdout
+            .split(RECORD_SEP)
+            .map(|record| record.split('\n').next().unwrap_or("").trim())
+            .filter(|line| FULL_HASH_PATTERN.is_match(line))
+            .collect();
+        self.read_commits_by_hash(&hashes, &[], None)
+    }
+
+    /// Read commits by hash with [`LOG_FORMAT`], in the given order,
+    /// [`NO_WALK_HASH_CHUNK`] hashes per `git log --no-walk=unsorted` call.
+    /// `filter_args` drop commits; `max_count` caps the commits that pass.
+    fn read_commits_by_hash(
+        &self,
+        hashes: &[&str],
+        filter_args: &[String],
+        max_count: Option<usize>,
+    ) -> Result<Vec<RawCommit>> {
+        let format_arg = format!("--format={LOG_FORMAT}");
+        let mut commits: Vec<RawCommit> = Vec::new();
+        for chunk in hashes.chunks(NO_WALK_HASH_CHUNK) {
+            if max_count.is_some_and(|max| commits.len() >= max) {
+                break;
+            }
+            let mut args: Vec<&str> = vec!["log", "--no-walk=unsorted", &format_arg];
+            args.extend(filter_args.iter().map(String::as_str));
+            args.extend_from_slice(chunk);
+            commits.extend(Self::parse_log_output(&self.exec(&args)?));
+        }
+        if let Some(max) = max_count {
+            commits.truncate(max);
+        }
+        Ok(commits)
+    }
+
     /// Attach each commit's changed files in bulk.
     ///
     /// One extra `git log --name-only` pass over the same range replaces one
-    /// `git diff-tree` spawn per commit, which dominates query time on large
-    /// lore corpora and on platforms with expensive process spawns.
+    /// `git diff-tree` spawn per commit. `--full-diff` keeps the whole file
+    /// list when the query carries a pathspec; `--no-renames` matches
+    /// diff-tree plumbing; merge commits list no files.
     ///
-    /// `--full-diff` keeps the whole file list when the query carries a
-    /// pathspec; `--no-renames` matches diff-tree plumbing, which lists both
-    /// sides of a rename; merge commits list no files either way.
-    ///
-    /// The `-L` flag does not support `--format`, so there the already-parsed
-    /// hashes are queried via `--no-walk` instead.
+    /// `-L` cannot be re-run with `--name-only`, and `--follow` needs exactly
+    /// one pathspec and rejects `--full-diff`, so for both the already-parsed
+    /// hashes are listed via `--no-walk` instead, in chunks.
     fn with_files_changed(
         &self,
         mut commits: Vec<RawCommit>,
-        args: &[&str],
-        has_l_flag: bool,
+        args: &[String],
+        list_by_hash: bool,
     ) -> Result<Vec<RawCommit>> {
         if commits.is_empty() {
             return Ok(commits);
         }
 
-        let mut name_args: Vec<&str> = vec!["log", "--name-only", "--no-renames"];
-        if has_l_flag {
-            name_args.extend(["--format=%x1E%H", "--no-walk"]);
-            name_args.extend(commits.iter().map(|c| c.hash.as_str()));
+        let mut files_by_hash = if list_by_hash {
+            let hashes: Vec<&str> = commits.iter().map(|c| c.hash.as_str()).collect();
+            self.list_files_by_hash(&hashes)?
         } else {
-            name_args.extend(["--full-diff", "--format=%x1E%H"]);
-            name_args.extend_from_slice(args);
-        }
-
-        let stdout = self.exec(&name_args)?;
-        let mut files_by_hash = Self::parse_files_changed_output(&stdout);
+            self.list_files_by_range(args)?
+        };
 
         for commit in &mut commits {
             commit.files_changed = files_by_hash.remove(&commit.hash).unwrap_or_default();
@@ -192,17 +457,56 @@ impl ProcessGitClient {
         Ok(commits)
     }
 
+    /// Changed files of every commit the log args select, in one pass.
+    fn list_files_by_range(&self, args: &[String]) -> Result<HashMap<String, Vec<String>>> {
+        let mut full: Vec<&str> = vec![
+            "log",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--full-diff",
+            "--format=%x1E%H",
+        ];
+        full.extend(args.iter().map(String::as_str));
+        Ok(Self::parse_files_changed_output(&self.exec(&full)?))
+    }
+
+    /// Changed files of the given commits, one `git log --no-walk` per chunk.
+    fn list_files_by_hash(&self, hashes: &[&str]) -> Result<HashMap<String, Vec<String>>> {
+        let mut files_by_hash = HashMap::new();
+        for chunk in hashes.chunks(NO_WALK_HASH_CHUNK) {
+            let mut args: Vec<&str> = vec![
+                "log",
+                "-z",
+                "--name-only",
+                "--no-renames",
+                "--format=%x1E%H",
+                "--no-walk",
+            ];
+            args.extend_from_slice(chunk);
+            files_by_hash.extend(Self::parse_files_changed_output(&self.exec(&args)?));
+        }
+        Ok(files_by_hash)
+    }
+
+    /// Parse `git log -z --name-only --format=%x1E%H` output into a
+    /// hash -> files map. Commits without a diff (merges) map to no files.
+    pub(crate) fn parse_files_changed_output(stdout: &str) -> HashMap<String, Vec<String>> {
+        parse_path_records(stdout)
+            .into_iter()
+            .map(|record| (record.header.trim().to_owned(), record.files))
+            .collect()
+    }
+
     /// Drift counts for many `(since_commit_hash, path)` pairs in a single
-    /// `git log --name-only --no-renames -c` pass over HEAD.
+    /// `git log -z -c --name-only --no-renames` pass over HEAD.
     ///
-    /// Replaces O(atoms * files) serial `git rev-list --count` spawns, which
-    /// take minutes on Windows and large lore corpora. Paths from
-    /// `--name-only` are always repository-relative regardless of cwd
-    /// (preserving #60). `-c` includes merge conflict resolutions so counts
-    /// align with `rev-list -- <path>` on merged histories (the residual
-    /// difference is git's TREESAME side-branch pruning on reverted merges,
-    /// acceptable for a drift threshold heuristic). Since-commits that are
-    /// unknown or ambiguous prefixes are omitted from the result.
+    /// Drift is the number of commits reachable from HEAD but not from the
+    /// atom's commit that touched the file, on every branch: a walk without
+    /// a pathspec does no history simplification. `-c` lists a merge only
+    /// when its result differs from every parent. `count_commits_since`
+    /// applies the same rule to one file. Since-commits that are unknown or
+    /// ambiguous prefixes are omitted from the result.
     fn count_commits_since_batch_impl(
         &self,
         queries: &[DriftQuery],
@@ -213,31 +517,21 @@ impl ProcessGitClient {
         }
 
         let wanted_paths: HashSet<&str> = queries.iter().map(|q| q.path.as_str()).collect();
-        let stdout = self.exec(&[
-            "log",
-            "--format=%x1E%H%x1F%P",
-            "--name-only",
-            "--no-renames",
-            "-c",
-            "HEAD",
-        ])?;
+        let mut args: Vec<&str> = vec!["log", "-z", "--format=%x1E%H%x1F%P"];
+        args.extend(DRIFT_DIFF_ARGS);
+        args.push("HEAD");
+        let stdout = self.exec(&args)?;
+        let records = parse_path_records(&stdout);
 
         // Commits in log order, indexed so an ancestor walk marks a flat
-        // byte array instead of a set of hash strings.
+        // array instead of a set of hash strings.
         let mut hashes: Vec<&str> = Vec::new();
         let mut parents_by_commit: Vec<Vec<&str>> = Vec::new();
         let mut commits_by_file: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut index_by_hash: HashMap<&str, usize> = HashMap::new();
 
-        for chunk in stdout.split(RECORD_SEP) {
-            if chunk.trim().is_empty() {
-                continue;
-            }
-            let (header, files) = match chunk.find('\n') {
-                Some(idx) => (&chunk[..idx], Some(&chunk[idx + 1..])),
-                None => (chunk, None),
-            };
-            let mut fields = header.trim().split(FIELD_SEP);
+        for record in &records {
+            let mut fields = record.header.trim().split(FIELD_SEP);
             let hash = fields.next().unwrap_or("");
             if hash.is_empty() {
                 continue;
@@ -245,8 +539,8 @@ impl ProcessGitClient {
             let parents: Vec<&str> = fields
                 .next()
                 .unwrap_or("")
+                .trim()
                 .split(' ')
-                .map(str::trim)
                 .filter(|p| !p.is_empty())
                 .collect();
 
@@ -257,12 +551,13 @@ impl ProcessGitClient {
             });
             parents_by_commit[index] = parents;
 
-            for raw_line in files.unwrap_or("").split('\n') {
-                let file_path = raw_line.trim();
-                if file_path.is_empty() || !wanted_paths.contains(file_path) {
-                    continue;
+            for file_path in &record.files {
+                if wanted_paths.contains(file_path.as_str()) {
+                    commits_by_file
+                        .entry(file_path.as_str())
+                        .or_default()
+                        .push(index);
                 }
-                commits_by_file.entry(file_path).or_default().push(index);
             }
         }
 
@@ -339,41 +634,9 @@ impl ProcessGitClient {
         Ok(counts)
     }
 
-    /// Parse `git log --name-only --format=%x1E%H` output into a
-    /// hash -> files map. Each record is `<hash>\n\n<file per line>`;
-    /// commits without a diff (merges) emit only the hash line.
-    pub(crate) fn parse_files_changed_output(stdout: &str) -> HashMap<String, Vec<String>> {
-        let mut map = HashMap::new();
-        if stdout.trim().is_empty() {
-            return map;
-        }
-
-        for chunk in stdout.split(RECORD_SEP) {
-            if chunk.trim().is_empty() {
-                continue;
-            }
-            match chunk.find("\n\n") {
-                None => {
-                    map.insert(chunk.trim().to_owned(), Vec::new());
-                }
-                Some(idx) => {
-                    let hash = chunk[..idx].trim().to_owned();
-                    let files = chunk[idx + 2..]
-                        .split('\n')
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_owned)
-                        .collect();
-                    map.insert(hash, files);
-                }
-            }
-        }
-
-        map
-    }
-
     /// Parse the formatted (`LOG_FORMAT`) log output. Records are separated
     /// by 0x1E, fields within a record by 0x1F. Records with fewer than six
-    /// fields are skipped.
+    /// fields are skipped; a record with more than one parent is a merge.
     pub(crate) fn parse_log_output(stdout: &str) -> Vec<RawCommit> {
         if stdout.trim().is_empty() {
             return Vec::new();
@@ -387,6 +650,9 @@ impl ProcessGitClient {
                 if fields.len() < 6 {
                     return None;
                 }
+                let parent_count = fields
+                    .get(6)
+                    .map_or(0, |parents| parents.split_whitespace().count());
                 Some(RawCommit {
                     hash: fields[0].trim().to_owned(),
                     date: fields[1].trim().to_owned(),
@@ -395,91 +661,10 @@ impl ProcessGitClient {
                     body: fields[4].trim().to_owned(),
                     trailers: fields[5].trim().to_owned(),
                     files_changed: Vec::new(),
+                    is_merge: parent_count > 1,
                 })
             })
             .collect()
-    }
-
-    /// Parse default-format `git log -L` output (the `-L` flag does not
-    /// support `--format`). Each block starts with `commit <hash>`.
-    pub(crate) fn parse_l_flag_output(stdout: &str) -> Vec<RawCommit> {
-        if stdout.trim().is_empty() {
-            return Vec::new();
-        }
-
-        let starts: Vec<usize> = COMMIT_BLOCK_START
-            .find_iter(stdout)
-            .map(|m| m.start())
-            .collect();
-        let mut commits = Vec::new();
-
-        for (i, &start) in starts.iter().enumerate() {
-            let end = starts.get(i + 1).copied().unwrap_or(stdout.len());
-            let block = &stdout[start..end];
-            if block.trim().is_empty() {
-                continue;
-            }
-
-            let Some(commit_match) = COMMIT_LINE.captures(block) else {
-                continue;
-            };
-            let hash = commit_match[1].to_owned();
-
-            let author = AUTHOR_LINE
-                .captures(block)
-                .map(|c| c[1].to_owned())
-                .unwrap_or_default();
-            let date = DATE_LINE
-                .captures(block)
-                .map(|c| c[1].trim().to_owned())
-                .unwrap_or_default();
-
-            let mut subject = String::new();
-            let mut body = String::new();
-            let mut trailers = String::new();
-
-            if let Some(header_end) = block.find("\n\n") {
-                let message_start = header_end + 2;
-                let message_end = block
-                    .find("\ndiff --git")
-                    .unwrap_or(block.len())
-                    .max(message_start);
-                let raw_message = block[message_start..message_end].trim();
-
-                // Undo the 4-space indent git applies to log messages.
-                let dedented: String = raw_message
-                    .split('\n')
-                    .map(|l| l.strip_prefix("    ").unwrap_or(l))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
-                subject = dedented.split('\n').next().unwrap_or("").to_owned();
-
-                let paragraphs: Vec<&str> = PARAGRAPH_BREAK.split(&dedented).collect();
-                if paragraphs.len() > 1 {
-                    let last = paragraphs[paragraphs.len() - 1];
-                    let has_trailers = last.split('\n').any(|l| TRAILER_LINE.is_match(l));
-                    if has_trailers {
-                        trailers = last.to_owned();
-                        body = paragraphs[1..paragraphs.len() - 1].join("\n\n");
-                    } else {
-                        body = paragraphs[1..].join("\n\n");
-                    }
-                }
-            }
-
-            commits.push(RawCommit {
-                hash,
-                date,
-                author,
-                subject,
-                body,
-                trailers,
-                files_changed: Vec::new(),
-            });
-        }
-
-        commits
     }
 
     /// Parse `git blame --porcelain` output. A header line
@@ -526,30 +711,18 @@ impl ProcessGitClient {
 
 impl GitClient for ProcessGitClient {
     fn log(&self, args: &[String], options: LogOptions) -> Result<Vec<RawCommit>> {
-        let owned_args = Self::effective_log_args(args, &options);
-        let effective_args: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let effective_args = Self::effective_log_args(args, &options);
+        let is_follow = has_git_flag(&effective_args, GIT_FOLLOW_ARG);
+        let has_l_flag = has_git_flag(&effective_args, "-L");
 
-        let has_l_flag = effective_args.iter().any(|a| a.starts_with("-L"));
-
-        let format_arg = format!("--format={LOG_FORMAT}");
-        let mut base_args: Vec<&str> = vec!["log"];
-        if !has_l_flag {
-            base_args.push(&format_arg);
-        }
-        base_args.extend_from_slice(&effective_args);
-
-        let stdout = self.exec(&base_args)?;
-
-        let commits = if has_l_flag {
-            Self::parse_l_flag_output(&stdout)
-        } else {
-            Self::parse_log_output(&stdout)
-        };
+        let commits = self.read_commits(&effective_args, is_follow, has_l_flag)?;
 
         if options.skip_files_changed {
             return Ok(commits);
         }
-        self.with_files_changed(commits, &effective_args, has_l_flag)
+        // -L and --follow cannot be re-run with --full-diff, so their files
+        // are listed by hash.
+        self.with_files_changed(commits, &effective_args, has_l_flag || is_follow)
     }
 
     fn blame(&self, file: &str, line_start: u32, line_end: Option<u32>) -> Result<Vec<BlameLine>> {
@@ -566,6 +739,9 @@ impl GitClient for ProcessGitClient {
         let mut args: Vec<&str> = vec!["commit"];
         if options.amend {
             args.push("--amend");
+        }
+        if options.allow_empty {
+            args.push("--allow-empty");
         }
         if options.no_edit {
             args.push("--no-edit");
@@ -608,32 +784,32 @@ impl GitClient for ProcessGitClient {
             "diff-tree",
             "--no-commit-id",
             "--name-only",
+            "-z",
             "-r",
+            // A root commit has no parent to diff against: without --root it
+            // would list no files and read as an empty commit.
+            "--root",
             commit_hash,
         ])?;
-        Ok(stdout
-            .trim()
-            .split('\n')
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect())
+        Ok(split_nul_paths(&stdout))
     }
 
+    /// Commits in `<since>..HEAD` whose drift listing names `path`, the same
+    /// rule as the batch pass, so the per-file fallback agrees with it on
+    /// merged histories. Only this query adds `--full-history`: its pathspec
+    /// would otherwise turn on TREESAME pruning. `:(top,literal)` anchors the
+    /// stored repo-relative path at the root and never reads it as a glob.
     fn count_commits_since(&self, path: &str, since_commit_hash: &str) -> Result<usize> {
-        // Paths stored in atoms are repository-relative (as git reports them),
-        // while this client may run from a subdirectory. The `:(top)` pathspec
-        // magic anchors the path at the repository root regardless of cwd.
         let range = format!("{since_commit_hash}..HEAD");
-        let pathspec = format!(":(top){path}");
-        let stdout = self.exec(&["rev-list", "--count", &range, "--", &pathspec])?;
-        let count = stdout.trim();
-        // Deviation from TS (listed in rust/README.md): a non-numeric count
-        // is a git error (exit 2) rather than a `NaN` drift count.
-        count.parse::<usize>().map_err(|_| {
-            LoreError::git(format!(
-                "git rev-list failed: unexpected count output {count:?}"
-            ))
-        })
+        let pathspec = format!(":(top,literal){path}");
+        let mut args: Vec<&str> = vec!["log", "--full-history", "-z"];
+        args.extend(DRIFT_DIFF_ARGS);
+        args.extend(["--format=%x1E", &range, "--", &pathspec]);
+        let stdout = self.exec(&args)?;
+        Ok(parse_path_records(&stdout)
+            .iter()
+            .filter(|record| record.files.iter().any(|f| f == path))
+            .count())
     }
 
     fn count_commits_since_batch(
@@ -651,6 +827,50 @@ impl GitClient for ProcessGitClient {
     fn head_message(&self) -> Result<String> {
         let stdout = self.exec(&["log", "-1", "--format=%B"])?;
         Ok(stdout.trim_end().to_owned())
+    }
+
+    fn list_head_files(&self) -> Result<HashSet<String>> {
+        // --full-tree: repo-relative paths from any subdirectory, like log
+        // --name-only. -z prints real paths, as files_changed entries are.
+        let stdout = self.exec(&["ls-tree", "-r", "--name-only", "-z", "--full-tree", "HEAD"])?;
+        Ok(split_nul_paths(&stdout).into_iter().collect())
+    }
+
+    fn head_path_type(&self, path: &str) -> Result<Option<HeadObjectType>> {
+        if DOT_DIRECTORY_PATTERN.is_match(path) {
+            return Ok(Some(HeadObjectType::Tree));
+        }
+        // ls-tree takes the path as a literal pathspec, so git resolves it
+        // the way `git log -- <path>` will. Each line is
+        // "<mode> <type> <object>\t<path>"; a file matches one entry and a
+        // directory its own tree entry. `.` and `..` list the directory's
+        // contents instead, so they are answered above.
+        let pathspec = format!(":(literal){path}");
+        let Ok(stdout) = self.exec(&["ls-tree", "HEAD", "--", &pathspec]) else {
+            return Ok(None);
+        };
+        let entries: Vec<&str> = stdout.split('\n').filter(|l| !l.is_empty()).collect();
+        Ok(match entries.as_slice() {
+            [] => None,
+            [entry] => entry.split(' ').nth(1).and_then(HeadObjectType::parse),
+            _ => Some(HeadObjectType::Tree),
+        })
+    }
+}
+
+impl GitConfigReader for ProcessGitClient {
+    fn config(&self, key: &str) -> Result<Option<String>> {
+        let output = self.spawn(&["config", "--get", key])?;
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Ok(Some(
+                stdout.strip_suffix('\n').unwrap_or(&stdout).to_owned(),
+            ));
+        }
+        if output.status.code() == Some(GIT_CONFIG_KEY_NOT_SET_EXIT_CODE) {
+            return Ok(None);
+        }
+        Err(Self::failure("config", &output))
     }
 }
 

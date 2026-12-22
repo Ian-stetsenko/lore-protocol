@@ -12,8 +12,23 @@ use crate::util::js_text::{js_trim, js_trim_end, js_trim_start, strip_line_end_c
 use crate::util::Result;
 
 use super::atom_repository::AtomRepository;
+use super::empty_commit_rule::find_empty_commit_trailer_issues;
 use super::trailer_count_rule::find_trailer_count_issues;
 use super::trailer_parser::TrailerParser;
+
+/// What the caller knows about the commits beyond their messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValidatorOptions {
+    /// `RawCommit::files_changed` is the commit's real file list. False in
+    /// hook mode, where the commit does not exist yet.
+    pub files_known: bool,
+}
+
+impl Default for ValidatorOptions {
+    fn default() -> Self {
+        ValidatorOptions { files_known: true }
+    }
+}
 
 /// Validates raw commits and reports per-commit issues.
 ///
@@ -42,13 +57,26 @@ impl<'a> Validator<'a> {
     /// Validate every commit in order. Fails only when the reference index
     /// (a `git log --all` pass) cannot be built.
     pub fn validate(&self, commits: &[RawCommit]) -> Result<Vec<CommitValidationResult>> {
+        self.validate_with(commits, ValidatorOptions::default())
+    }
+
+    /// [`Self::validate`] with what the caller knows beyond the messages.
+    pub fn validate_with(
+        &self,
+        commits: &[RawCommit],
+        options: ValidatorOptions,
+    ) -> Result<Vec<CommitValidationResult>> {
         commits
             .iter()
-            .map(|commit| self.validate_commit(commit))
+            .map(|commit| self.validate_commit(commit, options))
             .collect()
     }
 
-    fn validate_commit(&self, commit: &RawCommit) -> Result<CommitValidationResult> {
+    fn validate_commit(
+        &self,
+        commit: &RawCommit,
+        options: ValidatorOptions,
+    ) -> Result<CommitValidationResult> {
         let mut issues: Vec<ValidationIssue> = Vec::new();
 
         // Rule 1 (`trailer-format`): the parser is infallible, see type docs.
@@ -116,6 +144,16 @@ impl<'a> Validator<'a> {
 
         // Rule 10: Reference existence
         self.validate_reference_existence(&trailers, &mut issues)?;
+
+        // Rule 11: Decision trailers on a commit that changes no files
+        // (shared with CommitBuilder). Merge commits are skipped: git lists
+        // no files for them, yet a merge that resolved a conflict does show
+        // up in path queries; err toward no warning.
+        if options.files_known && !commit.is_merge && commit.files_changed.is_empty() {
+            issues.extend(find_empty_commit_trailer_issues(|key| {
+                trailers.array_values(key).map_or(0, Vec::len)
+            }));
+        }
 
         let has_errors = issues.iter().any(|i| i.severity == Severity::Error);
 

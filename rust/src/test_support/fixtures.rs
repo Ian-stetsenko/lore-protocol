@@ -197,12 +197,18 @@ impl Default for RawCommitBuilder {
                 body: String::new(),
                 trailers: "Lore-id: a1b2c3d4".to_owned(),
                 files_changed: vec!["src/auth.ts".to_owned()],
+                is_merge: false,
             },
         }
     }
 }
 
 impl RawCommitBuilder {
+    pub fn merge(mut self, is_merge: bool) -> Self {
+        self.commit.is_merge = is_merge;
+        self
+    }
+
     pub fn hash(mut self, hash: &str) -> Self {
         self.commit.hash = hash.to_owned();
         self

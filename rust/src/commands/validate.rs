@@ -13,17 +13,18 @@
 //!   `[validation] strict = true` is configured. Reading the config here
 //!   keeps the hook in step with `lore commit`, which blocks on warnings
 //!   under the same switch (#112).
-
-use std::fs;
-
-use chrono::{SecondsFormat, Utc};
+//!
+//! Hook mode parses the message file the way git will store it (comment
+//! lines, scissors and whitespace cleaned up per `core.commentChar` /
+//! `commit.cleanup`, trailers read from the body only), so it reports what
+//! range mode reports once the commit exists, in the usual flows (#122).
 
 use crate::cli::ValidateArgs;
 use crate::commands::Io;
 use crate::interfaces::git_client::{GitClient, LogOptions, RawCommit};
 use crate::interfaces::output_formatter::OutputFormatter;
-use crate::services::trailer_parser::TrailerParser;
-use crate::services::validator::Validator;
+use crate::services::pending_commit_reader::PendingCommitReader;
+use crate::services::validator::{Validator, ValidatorOptions};
 use crate::types::output::{
     CommitValidationResult, FormattableValidationResult, Severity, ValidationIssue,
     ValidationSummary,
@@ -31,13 +32,12 @@ use crate::types::output::{
 use crate::util::constants::{
     EXIT_CODE_SUCCESS, EXIT_CODE_VALIDATION_ERROR, EXIT_CODE_VALIDATION_WARNINGS,
 };
-use crate::util::js_text::{js_trim, js_trim_end, strip_line_end_carriage_returns};
 use crate::util::{LoreError, Result};
 
 pub struct ValidateDeps<'a> {
     pub validator: &'a Validator<'a>,
     pub git_client: &'a dyn GitClient,
-    pub trailer_parser: &'a TrailerParser,
+    pub pending_commit_reader: &'a PendingCommitReader<'a>,
     pub formatter: &'a dyn OutputFormatter,
     /// `[validation] strict`: in hook mode, acts as if `--strict` were passed.
     pub config_strict: bool,
@@ -46,27 +46,21 @@ pub struct ValidateDeps<'a> {
 pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
     let is_hook_mode = args.commit_msg_file.is_some();
     let raw_commits: Vec<RawCommit> = match &args.commit_msg_file {
-        Some(path) => {
-            // Hook mode: validate a commit message file before the commit exists
-            let content = fs::read_to_string(path)?;
-            let trailer_block = deps.trailer_parser.extract_trailer_block(&content);
-            let (subject, body) = split_commit_message(&content);
-            vec![RawCommit {
-                hash: "(pending)".to_owned(),
-                date: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-                author: String::new(),
-                subject,
-                body,
-                trailers: trailer_block,
-                files_changed: Vec::new(),
-            }]
-        }
+        // Hook mode: validate the pending message as git will store it (#122)
+        Some(path) => vec![deps.pending_commit_reader.read(path)?],
         None => deps
             .git_client
             .log(&history_log_args(args)?, LogOptions::default())?,
     };
 
-    let mut results = deps.validator.validate(&raw_commits)?;
+    // Hook mode validates a message before the commit exists, so its file
+    // list is unknown and the empty-commit rule cannot apply.
+    let mut results = deps.validator.validate_with(
+        &raw_commits,
+        ValidatorOptions {
+            files_known: !is_hook_mode,
+        },
+    )?;
 
     // Strict mode: every warning becomes an error. Hook mode also honours
     // `[validation] strict`, so the hook agrees with `lore commit`.
@@ -102,26 +96,6 @@ pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Res
         total_warnings,
         is_hook_mode,
     ))
-}
-
-/// Split a commit message file the way GitClient's `%s` / `%b` split a
-/// commit: line 0 is the subject (trimmed like `%s`, so a CRLF file's
-/// trailing `\r` is not counted; JS `trim`, so a leading byte-order mark goes
-/// too), and the lines after the separator blank line form the body,
-/// keeping any trailing trailer block so the validator counts the message's
-/// real lines once. Carriage returns before a line break and trailing
-/// whitespace are dropped first.
-fn split_commit_message(content: &str) -> (String, String) {
-    let normalized = strip_line_end_carriage_returns(content);
-    let normalized = js_trim_end(&normalized);
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let subject = js_trim(lines.first().copied().unwrap_or("")).to_owned();
-    let rest = lines.get(1..).unwrap_or_default();
-    let body_lines = match rest.first() {
-        Some(&"") => &rest[1..],
-        _ => rest,
-    };
-    (subject, body_lines.join("\n"))
 }
 
 /// Maps the (post-`--strict`) issue counts to a process exit code. Hook mode

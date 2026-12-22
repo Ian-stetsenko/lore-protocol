@@ -13,7 +13,16 @@ use crate::util::constants::{
     is_valid_lore_id, CONFIDENCE_VALUES, REVERSIBILITY_VALUES, SCOPE_RISK_VALUES,
 };
 
+use super::empty_commit_rule::find_empty_commit_trailer_issues;
 use super::trailer_count_rule::find_trailer_count_issues;
+
+/// What `validate` knows about the commit beyond its message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitValidationContext {
+    /// The commit will change no files (`lore commit --allow-empty` with
+    /// nothing staged).
+    pub empty_commit: bool,
+}
 use super::trailer_parser::TrailerParser;
 
 /// The message assembled by [`CommitBuilder::build`] and the Lore-id it carries.
@@ -77,7 +86,17 @@ impl<'a> CommitBuilder<'a> {
     /// switch), so a commit the hook would reject fails here, before
     /// `git commit` runs or a Lore-id is minted (#112).
     pub fn validate(&self, input: &CommitInput) -> Vec<ValidationIssue> {
-        let issues = self.collect_issues(input);
+        self.validate_with(input, CommitValidationContext::default())
+    }
+
+    /// [`Self::validate`] with what is known about the commit beyond its
+    /// message.
+    pub fn validate_with(
+        &self,
+        input: &CommitInput,
+        context: CommitValidationContext,
+    ) -> Vec<ValidationIssue> {
+        let issues = self.collect_issues(input, context);
         if !self.config.validation.strict {
             return issues;
         }
@@ -90,7 +109,11 @@ impl<'a> CommitBuilder<'a> {
             .collect()
     }
 
-    fn collect_issues(&self, input: &CommitInput) -> Vec<ValidationIssue> {
+    fn collect_issues(
+        &self,
+        input: &CommitInput,
+        context: CommitValidationContext,
+    ) -> Vec<ValidationIssue> {
         let mut issues: Vec<ValidationIssue> = Vec::new();
         let validation = &self.config.validation;
 
@@ -198,6 +221,18 @@ impl<'a> CommitBuilder<'a> {
                 .and_then(|trailers| trailers.array(key))
                 .map_or(0, Vec::len)
         }));
+
+        // 8. Decision trailers on a commit that changes no files (shared with
+        //    `lore validate`)
+        if context.empty_commit {
+            issues.extend(find_empty_commit_trailer_issues(|key| {
+                input
+                    .trailers
+                    .as_ref()
+                    .and_then(|trailers| trailers.array(key))
+                    .map_or(0, Vec::len)
+            }));
+        }
 
         issues
     }

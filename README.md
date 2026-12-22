@@ -151,9 +151,22 @@ Every Lore-enriched commit carries a `Lore-id` and any combination of these trai
 | `Directive` | 0..n | free text | Forward-looking instruction for future maintainers |
 | `Tested` | 0..n | free text | What was verified before committing |
 | `Not-tested` | 0..n | free text | What was explicitly *not* verified (known gaps) |
-| `Supersedes` | 0..n | Lore-id | This atom replaces a previous decision. A supersede carries the decision forward, including dependencies on it |
+| `Supersedes` | 0..n | Lore-id | Retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in this commit only what still holds and is relevant to this change. Atoms that depended on the earlier atom now depend on this one |
 | `Depends-on` | 0..n | Lore-id | This atom requires another atom to hold |
 | `Related` | 0..n | Lore-id | Informational link to another atom |
+
+### Changing or retiring a decision
+
+`Supersedes` works on whole atoms. There is no way to retire one clause and keep the rest, so:
+
+1. Find the atom's id: `lore context <path> --json` (it lists only active atoms, the ones you can supersede).
+2. `Supersedes: <id>` retires everything in that atom: every `Constraint`, `Rejected` and `Directive` stops applying.
+3. Restate in the new commit only the clauses that still hold and concern the files this commit touches.
+4. Clauses that still hold for other files go into focused atoms on commits that touch those files. If no such commit is due yet, leave the old atom active until then.
+5. Before retiring an atom, list the atoms that reference it with `lore search --text <id> --json`. `lore doctor` treats their `Depends-on` as moved to your superseding atom and does not warn, so restate what they rely on in your commit or update them. (`lore trace <id>` shows only the atoms the id itself references.)
+6. If the file was renamed or split, restate the clauses that still hold on the new file.
+
+To retire many atoms, keep each commit to 5 or fewer `Supersedes` values; more than 5 values for one trailer gives a `trailer-count` warning.
 
 ## Configuration
 

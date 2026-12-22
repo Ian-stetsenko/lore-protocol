@@ -175,10 +175,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), `DECISION_TRAILER_KEYS` (Constraint, Rejected, Directive; used by the doctor orphaned-atoms check), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), `DECISION_TRAILER_KEYS` (Constraint, Rejected, Directive; used by the doctor orphaned-atoms check and `empty-commit-rule.ts`) and its `DecisionTrailerKey` type, default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/trailer-presence.ts`
 - **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
@@ -242,9 +242,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Key methods**: `analyze(atoms, supersessionMap, overrides?)`. `overrides` is a `Partial<LoreConfig['stale']>`; each defined field replaces the config threshold (`stale --older-than` / `--drift` pass theirs), and reason descriptions print the effective value, e.g. `(threshold: 30d)`.
 
 #### `src/services/commit-builder.ts`
-- **Contains**: `CommitInput` interface, `CommitBuilder` class.
-- **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building.
-- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Contains**: `CommitInput` interface, `CommitValidationContext` interface, `CommitBuilder` class.
+- **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building. `validate(input, { emptyCommit })` applies the `empty-commit-trailers` rule when the commit will change no files; the context defaults to `{ emptyCommit: false }`.
+- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `commit.ts`, `main.ts`.
 - **Key methods**: `build()`, `validate()`.
 
@@ -253,6 +253,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: The `trailer-count` rule: one `warning` per array trailer with more than `MAX_TRAILER_VALUES` values, message `More than 5 values for <key> (got N)`. Shared so `lore commit` and `lore validate` cannot drift.
 - **Dependencies**: `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `CommitBuilder`, `Validator`.
+
+#### `src/services/empty-commit-rule.ts`
+- **Contains**: `findEmptyCommitTrailerIssues(countOf)` pure function.
+- **Single Responsibility**: The `empty-commit-trailers` rule: one `warning` when a commit that changes no files carries `Constraint`, `Rejected` or `Directive` values (`DECISION_TRAILER_KEYS`), because path queries never show a file-less commit. The message names each trailer with its count, for example `... never show its Constraint (2), Directive (1). ...`. A sibling of `trailer-count-rule.ts`, so `lore validate` can share it.
+- **Dependencies**: `output.ts`, `constants.ts`.
+- **Dependents**: `CommitBuilder`.
 
 #### `src/services/squash-merger.ts`
 - **Contains**: `SquashMerger` class.
@@ -280,7 +286,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
 - **Dependencies**: `IGitClient`, `errors.ts`, Node.js `child_process`.
 - **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient`).
-- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
+- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
 
 #### `src/services/terminal-prompt.ts`
 - **Contains**: `TerminalPrompt` class.
@@ -428,7 +434,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/commit.ts`
 - **Contains**: `registerCommitCommand()` function plus input-parsing and interactive-collection helpers.
 - **Single Responsibility**: Creates Lore-enriched commits. Supports four input modes: stdin JSON (default), file JSON, CLI flags, and interactive prompts.
-- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
+- **Empty commits (`--allow-empty`)**: the staged-changes guard runs first, before any input is read or references are checked. Without the flag a new commit with nothing staged throws `NoStagedChangesError` (exit 3), whose message names `--allow-empty`. With the flag and nothing staged the commit is empty: `git commit --allow-empty` runs and `CommitBuilder.validate` gets `{ emptyCommit: true }`. On `--amend --allow-empty` with nothing staged the commit is empty when `getFilesChanged('HEAD')` lists no files (`getFilesChanged` passes `--root`, so a root HEAD lists its files; a merge HEAD lists none, so amending one gets the warning, which strict mode turns into an error, as path queries also skip merges); `--amend` without the flag is never treated as empty, because git refuses that amend itself. `--amend --no-edit --allow-empty` passes the flag through to git. `allowEmpty` is in `NON_INPUT_KEYS`, so it never trips the `--no-edit` input-conflict check. A file-less commit that carries only `Supersedes` is the intended use: it retires atoms, and every query resolves supersession HEAD-wide.
+- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, `empty-commit-trailers`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
 - **Dependencies**: `CommitBuilder`, `IGitClient`, `IOutputFormatter`, `IPrompt`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/validate.ts`

@@ -172,6 +172,7 @@ export class GitClient implements IGitClient {
   async commit(message: string, options?: CommitOptions): Promise<CommitResult> {
     const args = ['commit'];
     if (options?.amend) args.push('--amend');
+    if (options?.allowEmpty) args.push('--allow-empty');
     if (options?.noEdit) {
       args.push('--no-edit');
     } else {
@@ -221,6 +222,9 @@ export class GitClient implements IGitClient {
       '--no-commit-id',
       '--name-only',
       '-r',
+      // A root commit has no parent to diff against: without --root it
+      // would list no files and read as an empty commit.
+      '--root',
       commitHash,
     ]);
     return stdout.trim().split('\n').filter(line => line.length > 0);

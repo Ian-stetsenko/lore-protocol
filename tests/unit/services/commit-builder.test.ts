@@ -358,6 +358,54 @@ describe('CommitBuilder', () => {
       expect(issues.every((i) => i.severity === 'error')).toBe(true);
     });
 
+    describe('empty commits (empty-commit-trailers)', () => {
+      const decisionInput: CommitInput = {
+        intent: 'chore(lore): retire and restate',
+        trailers: { Constraint: ['a', 'b'], Directive: ['c'], Supersedes: ['a1b2c3d4'] },
+      };
+
+      it('warns about decision trailers when the commit changes no files', () => {
+        const issues = builder.validate(decisionInput, { emptyCommit: true });
+
+        expect(issues.filter((i) => i.rule === 'empty-commit-trailers')).toEqual([
+          {
+            severity: 'warning',
+            rule: 'empty-commit-trailers',
+            message:
+              'Commit changes no files, so path queries (context, constraints, rejected, directives) never show its Constraint (2), Directive (1). ' +
+              'Put them on a commit that changes the files they apply to; keep empty commits for Supersedes.',
+          },
+        ]);
+      });
+
+      it('does not apply the rule when the commit changes files, or when no context is given', () => {
+        expect(builder.validate(decisionInput, { emptyCommit: false }).map((i) => i.rule))
+          .not.toContain('empty-commit-trailers');
+        expect(builder.validate(decisionInput).map((i) => i.rule))
+          .not.toContain('empty-commit-trailers');
+      });
+
+      it('accepts an empty commit that only carries Supersedes', () => {
+        const issues = builder.validate(
+          { intent: 'chore(lore): retire obsolete atoms', trailers: { Supersedes: ['a1b2c3d4'] } },
+          { emptyCommit: true },
+        );
+
+        expect(issues).toEqual([]);
+      });
+
+      it('makes the warning an error in strict mode', () => {
+        const strictBuilder = new CommitBuilder(mockParser as any, mockIdGen as any, {
+          ...DEFAULT_CONFIG,
+          validation: { ...DEFAULT_CONFIG.validation, strict: true },
+        });
+
+        const issues = strictBuilder.validate(decisionInput, { emptyCommit: true });
+
+        expect(issues.find((i) => i.rule === 'empty-commit-trailers')?.severity).toBe('error');
+      });
+    });
+
     it('keeps length and count issues as warnings when strict is off', () => {
       const issues = builder.validate({
         intent: 'x'.repeat(DEFAULT_CONFIG.validation.intentMaxLength + 1),

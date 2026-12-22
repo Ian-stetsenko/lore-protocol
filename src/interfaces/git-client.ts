@@ -23,6 +23,8 @@ export interface CommitResult {
 export interface CommitOptions {
   readonly amend?: boolean;
   readonly noEdit?: boolean;
+  /** Pass --allow-empty: record a commit that changes no files (decision-only / retirement). */
+  readonly allowEmpty?: boolean;
 }
 
 export interface DriftQuery {
@@ -78,6 +80,10 @@ export interface IGitClient {
   hasStagedChanges(): Promise<boolean>;
   getRepoRoot(): Promise<string>;
   isInsideRepo(): Promise<boolean>;
+  /**
+   * Files one commit changes. A root commit lists every file it adds; a merge
+   * commit lists none (no combined diff), as path queries see it.
+   */
   getFilesChanged(commitHash: string): Promise<readonly string[]>;
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
   /**

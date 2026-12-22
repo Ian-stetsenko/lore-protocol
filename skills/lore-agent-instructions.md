@@ -107,6 +107,8 @@ EOF
 
 Use a quoted heredoc (`<<'EOF'`) or `lore commit --file msg.json` (works in any shell, including PowerShell). Avoid `echo '...' |`: one apostrophe in the text ends the shell string.
 
+To retire atoms without changing files, pass `--allow-empty`: `lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <lore-id>`. Keep empty commits for `Supersedes`: path queries never show a commit that changes no files, so its `Constraint`, `Rejected` and `Directive` values would be invisible.
+
 Extra trailers such as `Co-Authored-By` go **inside** `trailers` (any key not listed in the schema is kept as a custom trailer). Never append them after the generated message: only the last paragraph is read as the trailer block, so a separate `Co-Authored-By` paragraph hides the Lore trailers.
 
 A `Lore-id` is generated automatically -- do not include one.
@@ -133,6 +135,7 @@ A `Lore-id` is generated automatically -- do not include one.
 - `Supersedes` retires everything in that atom, not just the clause you are changing. Restate only the clauses that still hold and concern the files this commit touches.
 - Clauses that still hold for other files belong in focused atoms on commits that touch those files. If none is due, leave the old atom active until then.
 - Before retiring an atom, list the atoms that reference it with `lore search --text <lore-id> --json`. Their `Depends-on` moves to your superseding atom without a `lore doctor` warning, so restate what they rely on or update them. Keep to 5 or fewer `Supersedes` values per commit.
+- To retire without changing files, use `lore commit --allow-empty --intent "..." --supersedes <lore-id>`, with no `Constraint`, `Rejected` or `Directive` on it.
 
 ---
 
@@ -214,6 +217,7 @@ EOF
 | Full context | `lore context <path> --json` |
 | Line-level blame | `lore why <file>:<line> --json` |
 | Commit with Lore | `lore commit --file msg.json` (or a `<<'EOF'` heredoc) |
+| Retire atoms (no file changes) | `lore commit --allow-empty --intent "..." --supersedes <lore-id>` |
 | Search all lore | `lore search --text "query" --json` |
 | Check staleness | `lore stale <path> --json` |
 | Validate commits | `lore validate --from main` |

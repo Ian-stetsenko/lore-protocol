@@ -11,6 +11,7 @@ import {
   LORE_ID_PATTERN,
 } from '../util/constants.js';
 import { findTrailerCountIssues } from './trailer-count-rule.js';
+import { findEmptyCommitTrailerIssues } from './empty-commit-rule.js';
 
 export interface CommitInput {
   readonly intent: string;
@@ -30,6 +31,14 @@ export interface CommitInput {
     readonly custom?: CustomTrailerCollection;
   };
 }
+
+/** What `validate` knows about the commit beyond its message. */
+export interface CommitValidationContext {
+  /** The commit will change no files (`lore commit --allow-empty` with nothing staged). */
+  readonly emptyCommit: boolean;
+}
+
+const DEFAULT_VALIDATION_CONTEXT: CommitValidationContext = { emptyCommit: false };
 
 export class CommitBuilder {
   private readonly trailerParser: TrailerParser;
@@ -67,8 +76,11 @@ export class CommitBuilder {
     };
   }
 
-  validate(input: CommitInput): ValidationIssue[] {
-    const issues = this.collectIssues(input);
+  validate(
+    input: CommitInput,
+    context: CommitValidationContext = DEFAULT_VALIDATION_CONTEXT,
+  ): ValidationIssue[] {
+    const issues = this.collectIssues(input, context);
     // `[validation] strict = true` makes every warning blocking, matching the
     // commit-msg hook (`lore validate --commit-msg-file` reads the same
     // switch), so a commit the hook would reject fails here, before
@@ -81,7 +93,7 @@ export class CommitBuilder {
     );
   }
 
-  private collectIssues(input: CommitInput): ValidationIssue[] {
+  private collectIssues(input: CommitInput, context: CommitValidationContext): ValidationIssue[] {
     const issues: ValidationIssue[] = [];
 
     // 1. Intent length
@@ -186,6 +198,11 @@ export class CommitBuilder {
 
     // 7. Too many values for one trailer (shared with `lore validate`)
     issues.push(...findTrailerCountIssues((key) => input.trailers?.[key]?.length ?? 0));
+
+    // 8. Decision trailers on a commit that changes no files (`lore commit --allow-empty`)
+    if (context.emptyCommit) {
+      issues.push(...findEmptyCommitTrailerIssues((key) => input.trailers?.[key]?.length ?? 0));
+    }
 
     return issues;
   }

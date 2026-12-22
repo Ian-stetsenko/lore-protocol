@@ -85,6 +85,14 @@ lore commit <<'EOF'
 EOF
 ```
 
+To retire obsolete atoms without changing any files, pass `--allow-empty`:
+
+```sh
+lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <id>
+```
+
+Path queries (`context`, `constraints`, `rejected`, `directives`) never show a commit that changes no files, so put new `Constraint`, `Rejected` and `Directive` values on a commit that changes the files they apply to. `lore commit` warns when an empty commit carries them, and under `[validation] strict = true` it refuses the commit.
+
 ### 3. Query decision context
 
 ```sh
@@ -165,6 +173,8 @@ Every Lore-enriched commit carries a `Lore-id` and any combination of these trai
 4. Clauses that still hold for other files go into focused atoms on commits that touch those files. If no such commit is due yet, leave the old atom active until then.
 5. Before retiring an atom, list the atoms that reference it with `lore search --text <id> --json`. `lore doctor` treats their `Depends-on` as moved to your superseding atom and does not warn, so restate what they rely on in your commit or update them. (`lore trace <id>` shows only the atoms the id itself references.)
 6. If the file was renamed or split, restate the clauses that still hold on the new file.
+
+To retire without changing files, use `lore commit --allow-empty --intent "chore(lore): retire ..." --supersedes <id>`. Keep `Constraint`, `Rejected` and `Directive` off that commit: path queries never show a commit that changes no files.
 
 To retire many atoms, keep each commit to 5 or fewer `Supersedes` values; more than 5 values for one trailer gives a `trailer-count` warning.
 

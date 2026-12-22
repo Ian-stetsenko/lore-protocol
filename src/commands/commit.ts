@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import type { CommitBuilder, CommitInput } from '../services/commit-builder.js';
 import type { AtomRepository } from '../services/atom-repository.js';
-import type { IGitClient } from '../interfaces/git-client.js';
+import type { IGitClient, CommitOptions } from '../interfaces/git-client.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
 import type {
   CommitInputResolver,
@@ -13,12 +13,12 @@ import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
 import { LoreError, NoStagedChangesError, ValidationError, GitError } from '../util/errors.js';
 
 /** Keys on CommitCommandOptions that are NOT user-supplied input. */
-const NON_INPUT_KEYS: ReadonlySet<string> = new Set(['amend', 'edit', 'verifyRefs']);
+const NON_INPUT_KEYS: ReadonlySet<string> = new Set(['amend', 'edit', 'verifyRefs', 'allowEmpty']);
 
 /**
  * Detect conflicting input when --no-edit is used.
  * Uses exclusion: anything in options that is NOT a mode flag (amend, edit,
- * verifyRefs) is user input. Data-carrying flags added later are caught
+ * verifyRefs, allowEmpty) is user input. Data-carrying flags added later are caught
  * automatically; mode flags must join NON_INPUT_KEYS instead.
  */
 function hasConflictingInput(options: CommitCommandOptions): boolean {
@@ -55,6 +55,47 @@ function collectReferencePairs(input: CommitInput): ReadonlyArray<{ readonly tra
 }
 
 /**
+ * Enforce the staged-changes guard and report whether the commit will change
+ * no files. Without --allow-empty a new commit needs staged changes; an amend
+ * without it is never treated as empty (git itself refuses to amend into an
+ * empty commit). With --allow-empty and nothing staged, an amend is empty
+ * when HEAD changes no files (a root HEAD lists its files). A merge HEAD
+ * lists none either, so amending one gets the empty-commit warning, which
+ * strict mode turns into an error; path queries simplify merges away too,
+ * so the warning holds for them.
+ */
+async function detectEmptyCommit(
+  options: CommitCommandOptions,
+  gitClient: IGitClient,
+): Promise<boolean> {
+  if (!options.amend) {
+    const hasStaged = await gitClient.hasStagedChanges();
+    if (!hasStaged && !options.allowEmpty) {
+      throw new NoStagedChangesError();
+    }
+    return !hasStaged;
+  }
+  if (!options.allowEmpty || (await gitClient.hasStagedChanges())) {
+    return false;
+  }
+  return (await gitClient.getFilesChanged('HEAD')).length === 0;
+}
+
+/**
+ * The git options for the final commit, or undefined for a plain commit so
+ * the call stays `commit(message)` when no mode flag is set.
+ */
+function toGitCommitOptions(options: CommitCommandOptions): CommitOptions | undefined {
+  if (!options.amend && !options.allowEmpty) {
+    return undefined;
+  }
+  return {
+    ...(options.amend ? { amend: true } : {}),
+    ...(options.allowEmpty ? { allowEmpty: true } : {}),
+  };
+}
+
+/**
  * Register the `lore commit` command.
  * Default: read JSON from stdin.
  * --file <path>: read JSON from file.
@@ -63,6 +104,7 @@ function collectReferencePairs(input: CommitInput): ReadonlyArray<{ readonly tra
  * --amend: amend the last commit (preserves Lore-id).
  * --no-edit: keep existing message (use with --amend).
  * --no-verify-refs: skip Lore-id reference validation.
+ * --allow-empty: allow a commit that changes no files (e.g. retiring atoms).
  */
 export function registerCommitCommand(
   program: Command,
@@ -81,6 +123,7 @@ export function registerCommitCommand(
     .option('--amend', 'Amend the last commit')
     .option('--no-edit', 'Keep the existing commit message (use with --amend)')
     .option('--no-verify-refs', 'Skip Lore-id reference validation')
+    .option('--allow-empty', 'Allow a commit that changes no files, e.g. to retire atoms with --supersedes')
     .option('--file <path>', 'Read JSON input from file')
     .option('-i, --interactive', 'Interactive mode (guided prompts)')
     .option('--intent <text>', 'Intent line (why the change was made)')
@@ -121,7 +164,11 @@ export function registerCommitCommand(
           );
         }
         const loreId = await headLoreIdReader.read();
-        const result = await gitClient.commit('', { amend: true, noEdit: true });
+        const result = await gitClient.commit('', {
+          amend: true,
+          noEdit: true,
+          ...(options.allowEmpty ? { allowEmpty: true } : {}),
+        });
         const message = loreId
           ? `Commit amended: ${result.hash} | Lore-id: ${loreId}`
           : `Commit amended: ${result.hash}`;
@@ -129,13 +176,8 @@ export function registerCommitCommand(
         return;
       }
 
-      // Check for staged changes (skip when amending)
-      if (!options.amend) {
-        const hasStaged = await gitClient.hasStagedChanges();
-        if (!hasStaged) {
-          throw new NoStagedChangesError();
-        }
-      }
+      // Staged-changes guard (before any input is read); --allow-empty lifts it
+      const emptyCommit = await detectEmptyCommit(options, gitClient);
 
       // Read existing Lore-id when amending
       const existingLoreId = options.amend ? await headLoreIdReader.read() : null;
@@ -146,7 +188,7 @@ export function registerCommitCommand(
       // Validate input format and resolve references as one batched pass:
       // a command carrying malformed ids AND unresolvable ids fails once,
       // with both issue classes in a single ValidationError.
-      const issues = commitBuilder.validate(input);
+      const issues = commitBuilder.validate(input, { emptyCommit });
 
       let referenceIssues: readonly ValidationIssue[] = [];
       // Validate reference trailer ids against history: every pattern-valid
@@ -227,7 +269,7 @@ export function registerCommitCommand(
       const { message: commitMessage, loreId } = commitBuilder.build(input, existingLoreId ?? undefined);
 
       // Run git commit
-      const result = await gitClient.commit(commitMessage, options.amend ? { amend: true } : undefined);
+      const result = await gitClient.commit(commitMessage, toGitCommitOptions(options));
 
       // Output
       const verb = options.amend ? 'amended' : 'created';

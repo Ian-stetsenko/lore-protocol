@@ -50,11 +50,11 @@ export function registerSearchCommand(
     .option('--author <email>', 'Filter by commit author')
     .option('--scope <name>', 'Filter by conventional commit scope')
     .option('--text <query>', 'Full-text search across intent, body, and trailer values')
-    .option('--since <date>', 'Only consider commits after this date')
-    .option('--until <date>', 'Only consider commits before this date')
+    .option('--since <date>', 'Only consider commits after this date (supersession is still resolved against HEAD)')
+    .option('--until <date>', 'Only consider commits before this date (supersession is still resolved against HEAD)')
     .option('--all', 'Include superseded entries')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
+    .option('--max-commits <n>', 'Maximum git commits to scan (supersession is still resolved against HEAD)', parsePositiveInt)
     .addOption(createCompactOption())
     .action(async (_options: SearchCommandOptions, command: Command) => {
       const options = mergeOptions<SearchCommandOptions>(command);

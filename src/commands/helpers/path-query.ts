@@ -159,7 +159,7 @@ export function addPathQueryOptions(cmd: Command): Command {
     .option('--all', 'Include superseded entries')
     .option('--author <email>', 'Filter by commit author')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
-    .option('--since <date>', 'Only consider commits after this date')
+    .option('--max-commits <n>', 'Maximum git commits to scan (supersession is still resolved against HEAD)', parsePositiveInt)
+    .option('--since <date>', 'Only consider commits after this date (supersession is still resolved against HEAD)')
     .addOption(createCompactOption());
 }

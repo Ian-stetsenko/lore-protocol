@@ -159,7 +159,7 @@ Every Lore-enriched commit carries a `Lore-id` and any combination of these trai
 | `Directive` | 0..n | free text | Forward-looking instruction for future maintainers |
 | `Tested` | 0..n | free text | What was verified before committing |
 | `Not-tested` | 0..n | free text | What was explicitly *not* verified (known gaps) |
-| `Supersedes` | 0..n | Lore-id | Retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in this commit only what still holds and is relevant to this change. Atoms that depended on the earlier atom now depend on this one |
+| `Supersedes` | 0..n | Lore-id | Retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in this commit only what still holds and is relevant to this change. Atoms that depended on the earlier atom now depend on this one. When several atoms supersede the same one, every command reports the earliest (by author date, then Lore-id) as `superseded_by`. Supersession is resolved against HEAD even with `--since` / `--until`, so `lore search --all --until <date>` can show an atom as superseded by a later commit (the same holds for `--since` and `--max-commits` on `log` and the path queries) |
 | `Depends-on` | 0..n | Lore-id | This atom requires another atom to hold |
 | `Related` | 0..n | Lore-id | Informational link to another atom |
 

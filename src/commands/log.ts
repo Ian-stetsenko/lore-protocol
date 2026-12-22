@@ -33,8 +33,8 @@ export function registerLogCommand(
     .command('log [paths...]')
     .description('Lore-enriched git log')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
-    .option('--since <date>', 'Only consider commits after this date')
+    .option('--max-commits <n>', 'Maximum git commits to scan (supersession is still resolved against HEAD)', parsePositiveInt)
+    .option('--since <date>', 'Only consider commits after this date (supersession is still resolved against HEAD)')
     .addOption(createCompactOption())
     .action(async (paths: string[], _options: LogCommandOptions, command: Command) => {
       const options = mergeOptions<LogCommandOptions>(command);

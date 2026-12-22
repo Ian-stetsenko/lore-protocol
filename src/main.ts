@@ -7,6 +7,7 @@ const pkg = require('../package.json');
 const { version } = pkg;
 
 import type { IGitClient } from './interfaces/git-client.js';
+import type { IGitConfigReader } from './interfaces/git-config-reader.js';
 import type { IConfigLoader } from './interfaces/config-loader.js';
 import type { IOutputFormatter } from './interfaces/output-formatter.js';
 
@@ -25,6 +26,8 @@ import { TerminalPrompt } from './services/terminal-prompt.js';
 import { CommitInputResolver } from './services/commit-input-resolver.js';
 import { HeadLoreIdReader } from './services/head-lore-id-reader.js';
 import { SearchFilter } from './services/search-filter.js';
+import { PendingCommitMessageParser } from './services/pending-commit-message-parser.js';
+import { PendingCommitReader } from './services/pending-commit-reader.js';
 
 import { TextFormatter } from './formatters/text-formatter.js';
 import { JsonFormatter } from './formatters/json-formatter.js';
@@ -75,7 +78,9 @@ async function main(): Promise<void> {
     .option('--no-update-notifier', 'Disable update notification');
 
   // 1. Create concrete implementations
-  const gitClient: IGitClient = new GitClient();
+  const gitClientAdapter = new GitClient();
+  const gitClient: IGitClient = gitClientAdapter;
+  const gitConfigReader: IGitConfigReader = gitClientAdapter;
   const trailerParser = new TrailerParser();
   const pathResolver = new PathResolver();
   const loreIdGenerator = new LoreIdGenerator();
@@ -107,6 +112,11 @@ async function main(): Promise<void> {
   const prompt = new TerminalPrompt();
   const commitInputResolver = new CommitInputResolver(prompt);
   const headLoreIdReader = new HeadLoreIdReader(gitClient, trailerParser);
+  const pendingCommitReader = new PendingCommitReader(
+    gitConfigReader,
+    new PendingCommitMessageParser(trailerParser),
+    process.env.GIT_EDITOR,
+  );
 
   // 5. Formatter factory (reads --format/--json from program options at call time)
   // Memoized: the formatter is created once on first call and reused thereafter.
@@ -188,7 +198,7 @@ async function main(): Promise<void> {
   registerValidateCommand(program, {
     validator,
     gitClient,
-    trailerParser,
+    pendingCommitReader,
     getFormatter,
     configStrict: config.validation.strict,
   });

@@ -10,6 +10,7 @@ import type {
   DriftQuery,
 } from '../interfaces/git-client.js';
 import { driftQueryKey } from '../interfaces/git-client.js';
+import type { IGitConfigReader } from '../interfaces/git-config-reader.js';
 import { GitError } from '../util/errors.js';
 
 const execFile = promisify(execFileCb);
@@ -43,6 +44,9 @@ const RECORD_SEP = '\x1E';
  * Fields separated by Unit Separator (1F), records by Record Separator (1E).
  */
 const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E';
+
+/** `git config --get` exits 1 when the key is not set. */
+const GIT_CONFIG_KEY_NOT_SET_EXIT_CODE = 1;
 
 /**
  * Global option pinning porcelain diff output (log --name-only, diff) to
@@ -109,7 +113,7 @@ function escapeEre(value: string): string {
  * GoF: Adapter -- adapts the volatile git CLI to a stable domain interface.
  * SOLID: DIP -- services depend on IGitClient, not child_process.
  */
-export class GitClient implements IGitClient {
+export class GitClient implements IGitClient, IGitConfigReader {
   private readonly cwd: string;
 
   constructor(cwd?: string) {
@@ -175,6 +179,22 @@ export class GitClient implements IGitClient {
     ]);
 
     return this.parseBlameOutput(stdout);
+  }
+
+  async getConfig(key: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFile('git', ['config', '--get', key], {
+        cwd: this.cwd,
+        encoding: 'utf-8',
+      });
+      return stdout.replace(/\n$/, '');
+    } catch (error: unknown) {
+      if ((error as { code?: unknown }).code === GIT_CONFIG_KEY_NOT_SET_EXIT_CODE) {
+        return null;
+      }
+      const stderr = (error as { stderr?: string }).stderr ?? String(error);
+      throw new GitError(`git config failed: ${stderr}`);
+    }
   }
 
   async commit(message: string, options?: CommitOptions): Promise<CommitResult> {

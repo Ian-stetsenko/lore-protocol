@@ -5,7 +5,9 @@ import { registerValidateCommand } from '../../../src/commands/validate.js';
 import type { Validator } from '../../../src/services/validator.js';
 import type { IGitClient, RawCommit } from '../../../src/interfaces/git-client.js';
 import type { IOutputFormatter } from '../../../src/interfaces/output-formatter.js';
-import type { TrailerParser } from '../../../src/services/trailer-parser.js';
+import { TrailerParser } from '../../../src/services/trailer-parser.js';
+import { PendingCommitMessageParser } from '../../../src/services/pending-commit-message-parser.js';
+import { PendingCommitReader } from '../../../src/services/pending-commit-reader.js';
 import type { CommitValidationResult, ValidationIssue } from '../../../src/types/output.js';
 
 vi.mock('node:fs/promises', () => ({
@@ -51,7 +53,7 @@ function buildHarness(
   const log = vi.fn().mockResolvedValue(commits);
   const gitClient = { log } as unknown as IGitClient;
 
-  const trailerParser = { extractTrailerBlock: vi.fn() } as unknown as TrailerParser;
+  const pendingMessageParser = new PendingCommitMessageParser(new TrailerParser());
 
   const formatter = {
     formatQueryResult: vi.fn(),
@@ -75,7 +77,7 @@ function buildHarness(
   registerValidateCommand(program, {
     validator,
     gitClient,
-    trailerParser,
+    pendingCommitReader: new PendingCommitReader({ getConfig: vi.fn().mockResolvedValue(null) }, pendingMessageParser, undefined),
     getFormatter: () => formatter,
     configStrict,
   });

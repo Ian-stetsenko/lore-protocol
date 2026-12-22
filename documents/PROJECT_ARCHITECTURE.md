@@ -130,6 +130,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: None.
 - **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
 
+#### `src/interfaces/git-config-reader.ts`
+- **Contains**: `IGitConfigReader` interface (`getConfig(key)`: the effective value or null when unset).
+- **Single Responsibility**: Reads single git configuration values. Kept apart from `IGitClient` (ISP) because hook-mode `validate` only needs a few cleanup settings.
+- **Dependencies**: None.
+- **Dependents**: `GitClient` (implements), `PendingCommitReader`.
+
 #### `src/interfaces/config-loader.ts`
 - **Contains**: `IConfigLoader` interface.
 - **Single Responsibility**: Contract for loading and finding Lore config files.
@@ -275,6 +281,28 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.
 
+#### `src/services/pending-commit-message-parser.ts`
+- **Contains**: `PendingCommitMessageParser` class, `PendingMessageSettings` interface.
+- **Single Responsibility**: Turns the commit-msg hook's message file into the `RawCommit` that `git log` will report once the commit exists (#122). git runs the hook before its own cleanup, so the file can still hold comment lines and, with `commit -v`, a scissors line plus the diff. The parser mirrors git:
+  - It cuts at `<commentChar> ------------------------ >8 ------------------------` when that line ends in a bare LF (git does not cut at a CRLF one) and is followed by a comment line (git's "Do not modify or remove the line above.", which is localised). git cuts there with or without an editor; a scissors line typed into a `-m` message has no such comment after it and is kept, as git keeps it.
+  - "An editor was used" means `GIT_EDITOR` is not `:` (git sets `:` for `-m`, `-F` and `--no-edit`) or the verbose scissors pair is present (git writes its template only when it set up an editor).
+  - Comment lines are stripped under `commit.cleanup=strip`, or under the default mode when an editor was used; `whitespace`, `scissors` and `verbatim` keep them. git's stripspace (trailing space/tab/CR, collapsed and trimmed blank lines) applies except under `verbatim`.
+  - Subject = first paragraph, lines joined with spaces (`%s`); body = the rest (`%b`); trailers = `TrailerParser.extractTrailerBlock(body)` with comment lines skipped, as `%(trailers)` does.
+  - `core.commentChar=auto` is inferred from the scissors pair, else from the template's last line, else `#`; without an editor, no line is a comment.
+- **Known limits**: the `git commit --cleanup=<mode>` flag is invisible to the hook (only `commit.cleanup` is honoured). With `GIT_EDITOR=:` exported and no `-v`, git still strips its template's comment lines but the parser keeps them; trailers are still found, `message-length` may count them.
+- **Pattern**: Pure Fabrication (GRASP). Pure: settings arrive in `PendingMessageSettings`; the clock is injected.
+- **Dependencies**: `TrailerParser` (`extractTrailerBlock`), `RawCommit`.
+- **Dependents**: `PendingCommitReader`, `main.ts`.
+- **Key methods**: `parse(content, settings)`.
+
+#### `src/services/pending-commit-reader.ts`
+- **Contains**: `PendingCommitReader` class.
+- **Single Responsibility**: Reads the hook's message file plus `core.commentString` (git 2.45+, preferred), `core.commentChar` and `commit.cleanup` through `IGitConfigReader`, and passes them with the injected `GIT_EDITOR` value to `PendingCommitMessageParser`.
+- **Pattern**: Information Expert for which git settings matter to the cleanup; keeps `validate.ts` a thin controller.
+- **Dependencies**: `IGitConfigReader`, `PendingCommitMessageParser`, Node.js `fs/promises`.
+- **Dependents**: `validate.ts`, `main.ts` (which injects `process.env.GIT_EDITOR` only).
+- **Key methods**: `read(commitMsgFile)`.
+
 #### `src/services/config-loader.ts`
 - **Contains**: `ConfigLoader` class.
 - **Single Responsibility**: Loads `.lore/config.toml` files, walks up the directory tree for monorepo support, merges multiple config files (child overrides parent, per section), and fills in defaults. Discovery is bounded by the git work-tree root: the walk includes the nearest ancestor containing a `.git` entry (directory or file, so linked worktrees and submodules stop at their own root) and goes no further. With no `.git` anywhere above the start path, only `<start>/.lore/config.toml` is read. The same boundary applies to `loadForPath()` and `findConfigPath()`; it is detected from the `.git` marker on disk, not by running git.
@@ -285,9 +313,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/git-client.ts`
 - **Contains**: `GitClient` class.
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
-- **Dependencies**: `IGitClient`, `errors.ts`, Node.js `child_process`.
-- **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient`).
-- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
+- **Dependencies**: `IGitClient`, `IGitConfigReader`, `errors.ts`, Node.js `child_process`.
+- **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient` or `IGitConfigReader`).
+- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `getConfig()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
 - **Drift rule**: `countCommitsSinceBatch()` (one `git log -c --name-only` pass over HEAD) and its per-file fallback `countCommitsSince()` (`git log --full-history -c --name-only <atom>..HEAD -- :(top)<path>`) count the same thing: commits since the atom that touched the file, on every branch, with a merge counted only when its result differs from each parent. Plain `rev-list --count -- <path>` is not equivalent: its TREESAME pruning drops side-branch changes a merge discarded or a later commit reverted ([#124](https://github.com/Ian-stetsenko/lore-protocol/issues/124)). Both pass the same `DRIFT_DIFF_ARGS`; only the fallback adds `--full-history`, because only it has a pathspec. Known gap: non-ASCII paths, which git quotes under `core.quotePath`, can still disagree (batch 2, fallback 0); see [#134](https://github.com/Ian-stetsenko/lore-protocol/issues/134).
 
 #### `src/services/terminal-prompt.ts`
@@ -444,7 +472,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
 - **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
-- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
+- **Hook mode parsing**: delegates to `PendingCommitReader.read(file)`, so in the usual flows hook mode reports what range mode reports after the commit (#122).
+- **Dependencies**: `Validator`, `IGitClient`, `PendingCommitReader`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
 - **Contains**: `registerSquashCommand()` function.
@@ -622,6 +651,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 - `IPrompt` is focused (5 methods, all related to prompting).
 - `IConfigLoader` is minimal (3 methods).
 - `IGitClient` has 9 methods, which is on the boundary but acceptable because all callers use a subset and the interface represents a single external system.
+- Reading git configuration is a separate `IGitConfigReader` (one method) rather than another `IGitClient` method; `GitClient` implements both.
 
 **Gaps / Risks:**
 - `IOutputFormatter` has 7 methods. All current implementers (`TextFormatter`, `JsonFormatter`) implement all 7. However, if a formatter only needed to support queries (not validation, staleness, etc.), it would be forced to implement unused methods. Splitting into `IQueryFormatter`, `IValidationFormatter`, etc. would improve ISP but might be premature given only two implementers exist.

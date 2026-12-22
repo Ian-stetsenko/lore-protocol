@@ -8,11 +8,12 @@ function makeAtom(options: {
   supersedes?: string[];
   dependsOn?: string[];
   related?: string[];
+  date?: string;
 }): LoreAtom {
   return {
     loreId: options.loreId,
     commitHash: `hash-${options.loreId}`,
-    date: new Date('2025-01-15T10:00:00Z'),
+    date: new Date(options.date ?? '2025-01-15T10:00:00Z'),
     author: 'dev@example.com',
     intent: 'test commit',
     body: '',
@@ -101,7 +102,7 @@ describe('SupersessionResolver', () => {
       expect(result.get('cccc3333')!.supersededBy).toBe('aaaa1111');
     });
 
-    it('should handle transitive chains: A supersedes B, B supersedes C', () => {
+    it('should report each atom\'s immediate superseder in a chain: A supersedes B, B supersedes C', () => {
       const atoms = [
         makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222'] }),
         makeAtom({ loreId: 'bbbb2222', supersedes: ['cccc3333'] }),
@@ -110,9 +111,34 @@ describe('SupersessionResolver', () => {
 
       const result = resolver.resolve(atoms);
 
-      expect(result.get('aaaa1111')!.superseded).toBe(false);
-      expect(result.get('bbbb2222')!.superseded).toBe(true);
-      expect(result.get('cccc3333')!.superseded).toBe(true);
+      expect(result.get('aaaa1111')).toEqual({ superseded: false, supersededBy: null });
+      expect(result.get('bbbb2222')).toEqual({ superseded: true, supersededBy: 'aaaa1111' });
+      expect(result.get('cccc3333')).toEqual({ superseded: true, supersededBy: 'bbbb2222' });
+    });
+
+    it('should report the same chain whatever the input order', () => {
+      const atoms = [
+        makeAtom({ loreId: 'cccc3333' }),
+        makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222'] }),
+        makeAtom({ loreId: 'bbbb2222', supersedes: ['cccc3333'] }),
+      ];
+
+      const result = resolver.resolve(atoms);
+
+      expect(result.get('aaaa1111')).toEqual({ superseded: false, supersededBy: null });
+      expect(result.get('bbbb2222')).toEqual({ superseded: true, supersededBy: 'aaaa1111' });
+      expect(result.get('cccc3333')).toEqual({ superseded: true, supersededBy: 'bbbb2222' });
+    });
+
+    it('should not retire the tail of a chain whose middle link is in neither input', () => {
+      // aaaa1111 supersedes bbbb2222, which superseded cccc3333, but bbbb2222
+      // is not passed: only its own Supersedes edge could retire cccc3333.
+      const atoms = [makeAtom({ loreId: 'cccc3333' })];
+      const supersedingAtoms = [makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222'] })];
+
+      const result = resolver.resolve(atoms, supersedingAtoms);
+
+      expect(result.get('cccc3333')).toEqual({ superseded: false, supersededBy: null });
     });
 
     it('should handle circular references without infinite loop', () => {
@@ -156,7 +182,7 @@ describe('SupersessionResolver', () => {
       expect(result.get('aaaa1111')!.superseded).toBe(false);
     });
 
-    it('should handle deep transitive chain: A -> B -> C -> D', () => {
+    it('should report each immediate superseder in a deep chain: A -> B -> C -> D', () => {
       const atoms = [
         makeAtom({ loreId: 'aaaa1111', supersedes: ['bbbb2222'] }),
         makeAtom({ loreId: 'bbbb2222', supersedes: ['cccc3333'] }),
@@ -166,10 +192,10 @@ describe('SupersessionResolver', () => {
 
       const result = resolver.resolve(atoms);
 
-      expect(result.get('aaaa1111')!.superseded).toBe(false);
-      expect(result.get('bbbb2222')!.superseded).toBe(true);
-      expect(result.get('cccc3333')!.superseded).toBe(true);
-      expect(result.get('dddd4444')!.superseded).toBe(true);
+      expect(result.get('aaaa1111')).toEqual({ superseded: false, supersededBy: null });
+      expect(result.get('bbbb2222')).toEqual({ superseded: true, supersededBy: 'aaaa1111' });
+      expect(result.get('cccc3333')).toEqual({ superseded: true, supersededBy: 'bbbb2222' });
+      expect(result.get('dddd4444')).toEqual({ superseded: true, supersededBy: 'cccc3333' });
     });
 
     it('should skip invalid Lore-id references', () => {
@@ -195,13 +221,14 @@ describe('SupersessionResolver', () => {
 
       const result = resolver.resolve(atoms);
 
-      expect(result.get('aaaa1111')!.superseded).toBe(false);
-      expect(result.get('bbbb2222')!.superseded).toBe(true);
-      expect(result.get('cccc3333')!.superseded).toBe(true);
-      expect(result.get('dddd4444')!.superseded).toBe(true);
+      expect(result.get('aaaa1111')).toEqual({ superseded: false, supersededBy: null });
+      expect(result.get('bbbb2222')).toEqual({ superseded: true, supersededBy: 'aaaa1111' });
+      expect(result.get('cccc3333')).toEqual({ superseded: true, supersededBy: 'aaaa1111' });
+      // Same date: the lower Lore-id of the two direct superseders wins
+      expect(result.get('dddd4444')).toEqual({ superseded: true, supersededBy: 'bbbb2222' });
     });
 
-    it('should resolve direct and transitive supersession from external supersedingAtoms', () => {
+    it('should resolve a chain whose links come from external supersedingAtoms', () => {
       const targetAtoms = [
         makeAtom({ loreId: 'cccc3333' }),
         makeAtom({ loreId: 'eeee5555' }),
@@ -297,6 +324,88 @@ describe('SupersessionResolver', () => {
       const active = resolver.filterActive([], supersessionMap);
 
       expect(active).toHaveLength(0);
+    });
+  });
+
+  describe('several superseders of one atom (#123)', () => {
+    const target = makeAtom({ loreId: 'aaaaaaaa', date: '2026-01-10T10:00:00Z' });
+    const earlier = makeAtom({
+      loreId: '11111111',
+      supersedes: ['aaaaaaaa'],
+      date: '2026-02-10T10:00:00Z',
+    });
+    const later = makeAtom({
+      loreId: '22222222',
+      supersedes: ['aaaaaaaa'],
+      date: '2026-03-10T10:00:00Z',
+    });
+
+    function permutations<T>(items: readonly T[]): T[][] {
+      if (items.length <= 1) {
+        return [[...items]];
+      }
+      return items.flatMap((item, index) =>
+        permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [
+          item,
+          ...rest,
+        ]),
+      );
+    }
+
+    it('reports the earliest superseder for every input order', () => {
+      for (const order of permutations([target, earlier, later])) {
+        const result = resolver.resolve(order);
+        expect(result.get('aaaaaaaa')).toEqual({ superseded: true, supersededBy: '11111111' });
+      }
+    });
+
+    it('reports the earliest superseder for every split between atoms and supersedingAtoms', () => {
+      const splits: Array<[LoreAtom[], LoreAtom[]]> = [
+        [[target, earlier, later], []],
+        [[later, target], [earlier]],
+        [[target, earlier], [later]],
+        [[target], [later, earlier]],
+        [[target], [earlier, later]],
+        [[later, earlier, target], [later, earlier]],
+      ];
+      for (const [atoms, supersedingAtoms] of splits) {
+        expect(resolver.resolve(atoms, supersedingAtoms).get('aaaaaaaa')).toEqual({
+          superseded: true,
+          supersededBy: '11111111',
+        });
+      }
+    });
+
+    it('breaks a date tie by Lore-id', () => {
+      const sameDate = '2026-02-10T10:00:00Z';
+      const lowId = makeAtom({ loreId: '0000beef', supersedes: ['aaaaaaaa'], date: sameDate });
+      const highId = makeAtom({ loreId: 'ffff0000', supersedes: ['aaaaaaaa'], date: sameDate });
+
+      for (const order of permutations([target, lowId, highId])) {
+        expect(resolver.resolve(order).get('aaaaaaaa')?.supersededBy).toBe('0000beef');
+      }
+    });
+
+    it('keeps the earliest superseder at each link of a chain for every input order', () => {
+      const middleOld = makeAtom({ loreId: 'b0000001', supersedes: ['aaaaaaaa'], date: '2026-02-01T00:00:00Z' });
+      const headOld = makeAtom({ loreId: 'c0000001', supersedes: ['b0000001'], date: '2026-02-05T00:00:00Z' });
+      const headNew = makeAtom({ loreId: 'c0000002', supersedes: ['b0000001'], date: '2026-04-01T00:00:00Z' });
+
+      for (const order of permutations([target, middleOld, headOld, headNew])) {
+        const result = resolver.resolve(order);
+        expect(result.get('aaaaaaaa')?.supersededBy).toBe('b0000001');
+        expect(result.get('b0000001')?.supersededBy).toBe('c0000001');
+      }
+    });
+
+    it('does not reorder the caller\'s arrays', () => {
+      const atoms = [later, target, earlier];
+      const supersedingAtoms = [later, earlier];
+
+      resolver.resolve(atoms, supersedingAtoms);
+
+      expect(atoms.map((atom) => atom.loreId)).toEqual(['22222222', 'aaaaaaaa', '11111111']);
+      expect(supersedingAtoms.map((atom) => atom.loreId)).toEqual(['22222222', '11111111']);
     });
   });
 });

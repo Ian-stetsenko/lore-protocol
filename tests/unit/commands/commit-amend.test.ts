@@ -279,7 +279,8 @@ describe('lore commit --amend', () => {
     await expect(
       runCommitCommand(['--related', 'deadbeef'], deps),
     ).rejects.toThrow(
-      'No staged changes. Stage files with `git add` before running `lore commit`.',
+      'No staged changes. Stage files with `git add` before running `lore commit`, ' +
+        'or pass --allow-empty for a decision-only commit (for example, one that only retires atoms with --supersedes).',
     );
     // The staged guard wins: the reference gate never runs.
     expect(deps.atomRepository.resolveReferenceIds).not.toHaveBeenCalled();

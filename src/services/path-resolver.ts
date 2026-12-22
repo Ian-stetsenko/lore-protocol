@@ -1,4 +1,28 @@
 import type { QueryTarget } from '../types/query.js';
+import { GIT_FOLLOW_ARG } from '../interfaces/git-client.js';
+import { LoreError } from '../util/errors.js';
+
+/** Options for PathResolver.toGitLogArgs. */
+export interface GitLogArgsOptions {
+  /** Follow the file across renames (`git log --follow`). One file only. */
+  readonly followRenames?: boolean;
+}
+
+/** Target kinds `--follow-renames` cannot follow, as named in its error. */
+export type UnfollowableTargetKind = 'directory' | 'glob';
+
+const UNFOLLOWABLE_TARGET_NAMES: Readonly<Record<UnfollowableTargetKind, string>> = {
+  directory: 'a directory',
+  glob: 'a glob pattern',
+};
+
+/** The exit-1 error for a `--follow-renames` target that is not a single file. */
+export function unfollowableTargetError(raw: string, kind: UnfollowableTargetKind): LoreError {
+  return new LoreError(
+    `--follow-renames needs one file; "${raw}" is ${UNFOLLOWABLE_TARGET_NAMES[kind]}. git can only follow renames of a single file.`,
+    1,
+  );
+}
 
 const LINE_RANGE_PATTERN = /^(.+):(\d+)-(\d+)$/;
 const SINGLE_LINE_PATTERN = /^(.+):(\d+)$/;
@@ -86,17 +110,30 @@ export class PathResolver {
   /**
    * Convert a QueryTarget into git log arguments.
    *
-   * - file: ['--', filePath]
+   * - file: ['--', filePath], or ['--follow', '--', filePath] with followRenames
    * - directory: ['--', filePath]
    * - glob: ['--', filePath]
    * - line-range: ['-L', 'start,end:filePath'] -- uses git log -L for
-   *   function-level tracking
+   *   function-level tracking (which already follows renames, so
+   *   followRenames changes nothing)
+   *
+   * With followRenames, a directory or glob target throws LoreError (exit 1):
+   * git follows only a single file and silently gives wrong results on
+   * anything else. A directory written without a trailing slash classifies
+   * as a file here; resolveFollowRenamesArgs asks HEAD about it.
    */
-  toGitLogArgs(target: QueryTarget): readonly string[] {
+  toGitLogArgs(target: QueryTarget, options: GitLogArgsOptions = {}): readonly string[] {
     switch (target.type) {
       case 'file':
+        return options.followRenames
+          ? [GIT_FOLLOW_ARG, '--', target.filePath]
+          : ['--', target.filePath];
+
       case 'directory':
       case 'glob':
+        if (options.followRenames) {
+          throw unfollowableTargetError(target.raw, target.type);
+        }
         return ['--', target.filePath];
 
       case 'line-range':

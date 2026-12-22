@@ -25,7 +25,7 @@ lore directives <path> --json
 lore context <path> --json
 ```
 
-`<path>` is the file or directory you are about to modify. Use `--json` for structured output. `--only` keeps the listed trailers (plus any custom trailers such as `Co-Authored-By`) and drops atoms that carry none of them; `--compact` leaves out each atom's commit, author, body and changed files and prints the JSON on one line.
+`<path>` is the file or directory you are about to modify. Use `--json` for structured output. `--only` keeps the listed trailers (plus any custom trailers such as `Co-Authored-By`) and drops atoms that carry none of them; `--compact` leaves out each atom's commit, author, body and changed files and prints the JSON on one line. If the file was renamed, add `--follow-renames` (one file only) to also see atoms recorded under its earlier names.
 
 ### How to Interpret Results
 
@@ -38,7 +38,7 @@ lore context <path> --json
 | **Scope-risk** | Blast radius (`narrow`, `moderate`, `wide`). | Wide scope-risk = be extra careful, test thoroughly. |
 | **Reversibility** | How hard to undo (`clean`, `migration-needed`, `irreversible`). | Irreversible = do not change without explicit user approval. |
 | **Not-tested** | Known gaps in test coverage. | Be aware these areas may break silently. |
-| **Supersedes** | This atom replaced a previous decision (by Lore-id). | The superseded decision is obsolete -- ignore it. |
+| **Supersedes** | This atom replaced a previous decision (by Lore-id). | The superseded atom is obsolete as a whole -- ignore all of it. |
 
 ### Query Workflow
 
@@ -107,9 +107,13 @@ EOF
 
 Use a quoted heredoc (`<<'EOF'`) or `lore commit --file msg.json` (works in any shell, including PowerShell). Avoid `echo '...' |`: one apostrophe in the text ends the shell string.
 
+To retire atoms without changing files, pass `--allow-empty`: `lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <lore-id>`. Keep empty commits for `Supersedes`: path queries never show a commit that changes no files, so its `Constraint`, `Rejected` and `Directive` values would be invisible.
+
 Extra trailers such as `Co-Authored-By` go **inside** `trailers` (any key not listed in the schema is kept as a custom trailer). Never append them after the generated message: only the last paragraph is read as the trailer block, so a separate `Co-Authored-By` paragraph hides the Lore trailers.
 
 A `Lore-id` is generated automatically -- do not include one.
+
+`Supersedes` retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in your commit only what still holds and concerns the files you changed.
 
 ### What to Include in Trailers
 
@@ -124,6 +128,14 @@ A `Lore-id` is generated automatically -- do not include one.
 | You tested specific scenarios | `Tested: ["scenario 1", "scenario 2"]` |
 | You know something is untested | `Not-tested: ["the gap"]` |
 | This replaces a previous decision | `Supersedes: ["<lore-id>"]` |
+
+### Changing a Decision
+
+- Find the atom's id with `lore context <path> --json` (active atoms only, the ones you can supersede).
+- `Supersedes` retires everything in that atom, not just the clause you are changing. Restate only the clauses that still hold and concern the files this commit touches.
+- Clauses that still hold for other files belong in focused atoms on commits that touch those files. If none is due, leave the old atom active until then.
+- Before retiring an atom, list the atoms that reference it with `lore search --text <lore-id> --json`. Their `Depends-on` moves to your superseding atom without a `lore doctor` warning, so restate what they rely on or update them. Keep to 5 or fewer `Supersedes` values per commit.
+- To retire without changing files, use `lore commit --allow-empty --intent "..." --supersedes <lore-id>`, with no `Constraint`, `Rejected` or `Directive` on it.
 
 ---
 
@@ -205,6 +217,7 @@ EOF
 | Full context | `lore context <path> --json` |
 | Line-level blame | `lore why <file>:<line> --json` |
 | Commit with Lore | `lore commit --file msg.json` (or a `<<'EOF'` heredoc) |
+| Retire atoms (no file changes) | `lore commit --allow-empty --intent "..." --supersedes <lore-id>` |
 | Search all lore | `lore search --text "query" --json` |
 | Check staleness | `lore stale <path> --json` |
 | Validate commits | `lore validate --from main` |

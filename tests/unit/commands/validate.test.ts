@@ -5,7 +5,9 @@ import { registerValidateCommand } from '../../../src/commands/validate.js';
 import type { Validator } from '../../../src/services/validator.js';
 import type { IGitClient, RawCommit } from '../../../src/interfaces/git-client.js';
 import type { IOutputFormatter } from '../../../src/interfaces/output-formatter.js';
-import type { TrailerParser } from '../../../src/services/trailer-parser.js';
+import { TrailerParser } from '../../../src/services/trailer-parser.js';
+import { PendingCommitMessageParser } from '../../../src/services/pending-commit-message-parser.js';
+import { PendingCommitReader } from '../../../src/services/pending-commit-reader.js';
 import type { CommitValidationResult, ValidationIssue } from '../../../src/types/output.js';
 
 vi.mock('node:fs/promises', () => ({
@@ -51,7 +53,7 @@ function buildHarness(
   const log = vi.fn().mockResolvedValue(commits);
   const gitClient = { log } as unknown as IGitClient;
 
-  const trailerParser = { extractTrailerBlock: vi.fn() } as unknown as TrailerParser;
+  const pendingMessageParser = new PendingCommitMessageParser(new TrailerParser());
 
   const formatter = {
     formatQueryResult: vi.fn(),
@@ -75,7 +77,7 @@ function buildHarness(
   registerValidateCommand(program, {
     validator,
     gitClient,
-    trailerParser,
+    pendingCommitReader: new PendingCommitReader({ getConfig: vi.fn().mockResolvedValue(null) }, pendingMessageParser, undefined),
     getFormatter: () => formatter,
     configStrict,
   });
@@ -96,7 +98,7 @@ describe('registerValidateCommand (issue #69 --from; --since removed in 0.8.0)',
 
     expect(h.log).toHaveBeenCalledTimes(1);
     expect(h.log).toHaveBeenCalledWith(['main..HEAD']);
-    expect(h.validate).toHaveBeenCalledWith(commits);
+    expect(h.validate).toHaveBeenCalledWith(commits, { filesKnown: true });
   });
 
   it('validates the same commits as the equivalent positional range', async () => {
@@ -232,6 +234,14 @@ describe('registerValidateCommand exit codes', () => {
     await h.program.parseAsync(['node', 'lore', 'validate', '--last', '1']);
 
     expect(process.exitCode).toBe(2);
+  });
+
+  it('tells the validator the file list is unknown in hook mode', async () => {
+    const h = buildHarness([], [makeResult([])]);
+
+    await h.program.parseAsync(['node', 'lore', 'validate', '--commit-msg-file', 'MSG']);
+
+    expect(h.validate).toHaveBeenCalledWith([expect.anything()], { filesKnown: false });
   });
 
   it('exits 0 in hook mode when clean', async () => {

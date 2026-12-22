@@ -9,7 +9,20 @@ import {
   REFERENCE_TRAILER_KEYS,
 } from '../util/constants.js';
 import { findTrailerCountIssues } from './trailer-count-rule.js';
+import { findEmptyCommitTrailerIssues } from './empty-commit-rule.js';
 import type { LoreTrailers, LoreId } from '../types/domain.js';
+
+/** What the caller knows about the commits beyond their messages. */
+export interface ValidatorOptions {
+  /**
+   * `RawCommit.filesChanged` is the commit's real file list. False in hook
+   * mode, where the commit does not exist yet and `filesChanged` is empty
+   * whatever the commit will change.
+   */
+  readonly filesKnown: boolean;
+}
+
+const DEFAULT_VALIDATOR_OPTIONS: ValidatorOptions = { filesKnown: true };
 
 export class Validator {
   private readonly trailerParser: TrailerParser;
@@ -26,15 +39,21 @@ export class Validator {
     this.config = config;
   }
 
-  async validate(commits: readonly RawCommit[]): Promise<CommitValidationResult[]> {
+  async validate(
+    commits: readonly RawCommit[],
+    options: ValidatorOptions = DEFAULT_VALIDATOR_OPTIONS,
+  ): Promise<CommitValidationResult[]> {
     const results: CommitValidationResult[] = [];
     for (const commit of commits) {
-      results.push(await this.validateCommit(commit));
+      results.push(await this.validateCommit(commit, options));
     }
     return results;
   }
 
-  private async validateCommit(commit: RawCommit): Promise<CommitValidationResult> {
+  private async validateCommit(
+    commit: RawCommit,
+    options: ValidatorOptions,
+  ): Promise<CommitValidationResult> {
     const issues: ValidationIssue[] = [];
     let trailers: LoreTrailers | null = null;
     let loreId: string | null = null;
@@ -116,6 +135,15 @@ export class Validator {
     // Rule 10: Reference existence -- warn if referenced atoms cannot be found
     if (trailers) {
       await this.validateReferenceExistence(trailers, issues);
+    }
+
+    // Rule 11: Decision trailers on a commit that changes no files (shared with CommitBuilder).
+    // Merge commits are skipped: git lists no files for them, yet a merge that
+    // resolved a conflict does show up in path queries. A clean merge does not,
+    // but telling the two apart needs a diff per merge; err toward no warning.
+    if (trailers && options.filesKnown && !commit.isMerge && commit.filesChanged.length === 0) {
+      const parsedTrailers = trailers;
+      issues.push(...findEmptyCommitTrailerIssues((key) => parsedTrailers[key].length));
     }
 
     const hasErrors = issues.some((i) => i.severity === 'error');

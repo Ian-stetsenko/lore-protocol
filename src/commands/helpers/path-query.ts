@@ -3,6 +3,7 @@ import type { AtomRepository } from '../../services/atom-repository.js';
 import type { SupersessionResolver } from '../../services/supersession-resolver.js';
 import type { PathResolver } from '../../services/path-resolver.js';
 import type { IOutputFormatter } from '../../interfaces/output-formatter.js';
+import type { IGitClient } from '../../interfaces/git-client.js';
 import type { LoreConfig } from '../../types/config.js';
 import type { TrailerKey, LoreAtom, SupersessionStatus } from '../../types/domain.js';
 import type { PathQueryOptions, QueryResult, TargetType } from '../../types/query.js';
@@ -12,11 +13,14 @@ import { parsePositiveInt } from './option-parsers.js';
 import { createCompactOption, toOutputDetail } from './output-detail.js';
 import { LoreError } from '../../util/errors.js';
 import { hasAnyTrailer } from '../../util/trailer-presence.js';
+import { resolveFollowRenamesArgs } from './follow-renames.js';
 
 export interface PathQueryDeps {
   readonly atomRepository: AtomRepository;
   readonly supersessionResolver: SupersessionResolver;
   readonly pathResolver: PathResolver;
+  /** Asks HEAD whether a --follow-renames target is a directory. */
+  readonly gitClient: Pick<IGitClient, 'getHeadPathType'>;
   readonly getFormatter: () => IOutputFormatter;
   readonly config: LoreConfig;
 }
@@ -24,6 +28,7 @@ export interface PathQueryDeps {
 export interface PathQueryCommandOptions {
   readonly scope?: string;
   readonly follow?: boolean;
+  readonly followRenames?: boolean;
   readonly all?: boolean;
   readonly author?: string;
   readonly limit?: number;
@@ -47,7 +52,7 @@ export async function executePathQuery(
   commandName: string,
   visibleTrailers: readonly TrailerKey[] | 'all',
 ): Promise<void> {
-  const { atomRepository, supersessionResolver, pathResolver, getFormatter, config } = deps;
+  const { atomRepository, supersessionResolver, getFormatter, config } = deps;
 
   const queryOptions: PathQueryOptions = {
     scope: options.scope ?? null,
@@ -60,27 +65,20 @@ export async function executePathQuery(
   };
 
   // Step 1: Resolve target or use --scope (--scope wins when both are given).
-  // Step 3's superseding-atom walk is its own git log, so it starts first and
-  // runs beside the target/scope query.
-  const supersedingAtomsPromise =
-    queryOptions.scope || target ? atomRepository.findSupersedingAtoms() : undefined;
-  let atoms: LoreAtom[];
-  let targetType: TargetType | 'search' | 'global';
-  let targetDisplay: string;
-
-  if (queryOptions.scope) {
-    atoms = await atomRepository.findByScope(queryOptions.scope, queryOptions);
-    targetType = 'global';
-    targetDisplay = `scope:${queryOptions.scope}`;
-  } else if (!target) {
-    throw new LoreError('Missing target: pass a <target> path or --scope <name>.', 1);
-  } else {
-    const parsedTarget = pathResolver.parseTarget(target);
-    const gitLogArgs = pathResolver.toGitLogArgs(parsedTarget);
-    atoms = await atomRepository.findByTarget(gitLogArgs, queryOptions);
-    targetType = parsedTarget.type;
-    targetDisplay = target;
-  }
+  // Every usage error is raised before any git walk starts. Step 3's
+  // superseding-atom walk is its own git log, so it runs beside the
+  // target/scope query; awaiting both together means a failing query never
+  // leaves the walk's rejection unhandled.
+  const plan = await planQuery(target, options, deps);
+  const [queriedAtoms, headSupersedingAtoms] = await Promise.all([
+    plan.kind === 'scope'
+      ? atomRepository.findByScope(plan.scope, queryOptions)
+      : atomRepository.findByTarget(plan.gitLogArgs, queryOptions),
+    atomRepository.findSupersedingAtoms(),
+  ]);
+  let atoms: LoreAtom[] = queriedAtoms;
+  const targetType: TargetType | 'search' | 'global' = plan.targetType;
+  const targetDisplay = plan.targetDisplay;
 
   // Step 2: Follow links if requested
   if (queryOptions.follow && atoms.length > 0) {
@@ -96,7 +94,7 @@ export async function executePathQuery(
   // cross-file supersessions still retire matching atoms on this path/scope.
   // It runs on the unfiltered atoms: a superseding atom without any visible
   // trailer still retires the atoms it supersedes.
-  const supersedingAtoms = atoms.length > 0 ? await supersedingAtomsPromise : [];
+  const supersedingAtoms = atoms.length > 0 ? headSupersedingAtoms : [];
   const supersessionMap: Map<string, SupersessionStatus> = supersessionResolver.resolve(
     atoms,
     supersedingAtoms,
@@ -136,6 +134,46 @@ export async function executePathQuery(
   console.log(formatter.formatQueryResult(formattable));
 }
 
+/** What step 1 queries: a conventional-commit scope or a resolved path target. */
+type QueryPlan =
+  | {
+    readonly kind: 'scope';
+    readonly scope: string;
+    readonly targetType: 'global';
+    readonly targetDisplay: string;
+  }
+  | {
+    readonly kind: 'target';
+    readonly gitLogArgs: readonly string[];
+    readonly targetType: TargetType;
+    readonly targetDisplay: string;
+  };
+
+/**
+ * Validate the target / --scope / --follow-renames combination and resolve
+ * the git log arguments, without starting any git log walk.
+ */
+async function planQuery(
+  target: string | undefined,
+  options: PathQueryCommandOptions,
+  deps: PathQueryDeps,
+): Promise<QueryPlan> {
+  if (options.scope) {
+    if (options.followRenames) {
+      throw new LoreError('--follow-renames needs a file target; --scope replaces the target.', 1);
+    }
+    return { kind: 'scope', scope: options.scope, targetType: 'global', targetDisplay: `scope:${options.scope}` };
+  }
+  if (!target) {
+    throw new LoreError('Missing target: pass a <target> path or --scope <name>.', 1);
+  }
+  const parsedTarget = deps.pathResolver.parseTarget(target);
+  const gitLogArgs = options.followRenames
+    ? await resolveFollowRenamesArgs(parsedTarget, deps)
+    : deps.pathResolver.toGitLogArgs(parsedTarget);
+  return { kind: 'target', gitLogArgs, targetType: parsedTarget.type, targetDisplay: target };
+}
+
 /**
  * Atoms with at least one of the visible trailers; every atom when all are visible.
  */
@@ -156,10 +194,14 @@ export function addPathQueryOptions(cmd: Command): Command {
   return cmd
     .option('--scope <name>', 'Filter by conventional commit scope instead of path')
     .option('--follow', 'Transitively follow Related/Supersedes/Depends-on links')
+    .option(
+      '--follow-renames',
+      "Also find atoms recorded under the file's earlier names (one file target; uses git log --follow)",
+    )
     .option('--all', 'Include superseded entries')
     .option('--author <email>', 'Filter by commit author')
     .option('--limit <n>', 'Maximum number of results to display', parsePositiveInt)
-    .option('--max-commits <n>', 'Maximum git commits to scan', parsePositiveInt)
-    .option('--since <date>', 'Only consider commits after this date')
+    .option('--max-commits <n>', 'Maximum git commits to scan (supersession is still resolved against HEAD)', parsePositiveInt)
+    .option('--since <date>', 'Only consider commits after this date (supersession is still resolved against HEAD)')
     .addOption(createCompactOption());
 }

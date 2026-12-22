@@ -25,6 +25,8 @@ export enum InputMode {
 export interface CommitCommandOptions {
   readonly amend?: boolean;
   readonly edit?: boolean;
+  /** --allow-empty: a mode flag (in NON_INPUT_KEYS), not commit input. */
+  readonly allowEmpty?: boolean;
   /** Always defined: Commander synthesizes true unless --no-verify-refs is passed. */
   readonly verifyRefs: boolean;
   readonly file?: string;

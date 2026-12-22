@@ -5,8 +5,14 @@ export interface RawCommit {
   readonly subject: string;
   readonly body: string;
   readonly trailers: string;
-  /** Files changed in this commit, collected in bulk by GitClient.log. */
+  /** Files changed in this commit, collected in bulk by GitClient.log. A merge commit lists none. */
   readonly filesChanged: readonly string[];
+  /**
+   * True when the commit has more than one parent. GitClient.log always sets
+   * it; a source that cannot know (a pending commit in the commit-msg hook)
+   * leaves it out.
+   */
+  readonly isMerge?: boolean;
 }
 
 export interface BlameLine {
@@ -23,7 +29,18 @@ export interface CommitResult {
 export interface CommitOptions {
   readonly amend?: boolean;
   readonly noEdit?: boolean;
+  /** Pass --allow-empty: record a commit that changes no files (decision-only / retirement). */
+  readonly allowEmpty?: boolean;
 }
+
+/**
+ * git log's rename-following flag. Callers put it in IGitClient.log args
+ * (PathResolver does for --follow-renames); only GitClient interprets it.
+ */
+export const GIT_FOLLOW_ARG = '--follow';
+
+/** Object type of a path in the HEAD tree. */
+export type HeadObjectType = 'blob' | 'tree' | 'commit';
 
 export interface DriftQuery {
   readonly path: string;
@@ -78,7 +95,17 @@ export interface IGitClient {
   hasStagedChanges(): Promise<boolean>;
   getRepoRoot(): Promise<string>;
   isInsideRepo(): Promise<boolean>;
+  /**
+   * Files one commit changes. A root commit lists every file it adds; a merge
+   * commit lists none (no combined diff), as path queries see it.
+   */
   getFilesChanged(commitHash: string): Promise<readonly string[]>;
+  /**
+   * Drift for one file: commits since `sinceCommitHash` that touched `path`,
+   * on every branch; a merge counts when its result differs from each parent.
+   * Must agree with `countCommitsSinceBatch`. `path` is a real repo-relative
+   * path, as in `RawCommit.filesChanged`.
+   */
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
   /**
    * Batch variant of `countCommitsSince` for staleness drift checks.
@@ -88,4 +115,19 @@ export interface IGitClient {
   countCommitsSinceBatch?(queries: readonly DriftQuery[]): Promise<ReadonlyMap<string, number>>;
   resolveRef(ref: string): Promise<string>;
   getHeadMessage(): Promise<string>;
+  /**
+   * Every file path in the HEAD tree, repo-relative and unquoted (real file
+   * names, as in `RawCommit.filesChanged`), so the set compares directly
+   * with `filesChanged` (which is repo-relative even under a user's
+   * `diff.relative = true`). Same result from any subdirectory.
+   */
+  listHeadFiles(): Promise<ReadonlySet<string>>;
+  /**
+   * Object type of `path` in the HEAD tree: 'blob' for a file, 'tree' for a
+   * directory, 'commit' for a submodule. git resolves the path as a pathspec
+   * (relative to cwd, or absolute, through symlinks, with either separator on
+   * Windows). null when HEAD has no such path (deleted, renamed away, unborn
+   * HEAD, outside the repository).
+   */
+  getHeadPathType(path: string): Promise<HeadObjectType | null>;
 }

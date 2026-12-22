@@ -125,10 +125,16 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 ### Interfaces Layer
 
 #### `src/interfaces/git-client.ts`
-- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface.
+- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `HeadObjectType` (`'blob' | 'tree' | 'commit'`), `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets). `RawCommit.isMerge` (more than one parent) is set by `GitClient.log` from `%P` (or the `Merge:` header line under `-L`) and left out by the hook-mode `PendingCommitMessageParser`, which cannot know it.
 - **Single Responsibility**: Defines the contract for all git operations the application needs.
 - **Dependencies**: None.
-- **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`.
+- **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
+
+#### `src/interfaces/git-config-reader.ts`
+- **Contains**: `IGitConfigReader` interface (`getConfig(key)`: the effective value or null when unset).
+- **Single Responsibility**: Reads single git configuration values. Kept apart from `IGitClient` (ISP) because hook-mode `validate` only needs a few cleanup settings.
+- **Dependencies**: None.
+- **Dependents**: `GitClient` (implements), `PendingCommitReader`.
 
 #### `src/interfaces/config-loader.ts`
 - **Contains**: `IConfigLoader` interface.
@@ -175,17 +181,17 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), `DECISION_TRAILER_KEYS` (Constraint, Rejected, Directive; used by the doctor orphaned-atoms check and `empty-commit-rule.ts`) and its `DecisionTrailerKey` type, default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/trailer-presence.ts`
 - **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
 - **Single Responsibility**: Says whether an atom carries a trailer: an array trailer with at least one value, an enum trailer that is not null, or a non-empty Lore-id. Any other key is never present. Custom trailers are never consulted.
 - **Pattern**: GRASP Pure Fabrication (`LoreAtom` is plain data).
 - **Dependencies**: `constants.ts`, `domain.ts` (type imports only).
-- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer).
+- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer), `doctor.ts` (orphaned-atoms candidates).
 
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
@@ -207,9 +213,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/path-resolver.ts`
 - **Contains**: `PathResolver` class.
 - **Single Responsibility**: Classifies a CLI target string (e.g., `src/auth.ts:45-80`) into a `QueryTarget` and converts it to git log or git blame arguments.
-- **Dependencies**: `query.ts`.
+- **Dependencies**: `query.ts`, `interfaces/git-client.ts` (`GIT_FOLLOW_ARG`), `errors.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `stale`, `why`), `main.ts`.
-- **Key methods**: `parseTarget()`, `toGitLogArgs()`, `toGitBlameArgs()`.
+- **Key methods**: `parseTarget()`, `toGitLogArgs()`, `toGitBlameArgs()`; module function `unfollowableTargetError(raw, kind)`.
+- **`toGitLogArgs(target, { followRenames })`**: stays pure. A file becomes `['--follow', '--', path]` (`GIT_FOLLOW_ARG` from `interfaces/git-client.ts`); a directory or glob throws `LoreError` (exit 1) from `unfollowableTargetError(raw, 'directory' | 'glob')`, because git follows only a single file; a line range is unchanged (`-L` already follows renames). A directory written without a trailing slash still classifies as a file here; see `follow-renames.ts`.
 
 #### `src/services/lore-id-generator.ts`
 - **Contains**: `LoreIdGenerator` class.
@@ -229,10 +236,11 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/services/supersession-resolver.ts`
 - **Contains**: `SupersessionResolver` class.
-- **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and resolves transitive supersession chains.
+- **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and by whom. It reads direct `Supersedes` edges only: in a chain C → B → A, B's own edge retires A and C's retires B, so each atom reports its immediate superseder. The former transitive walk was removed because it could only reach ids the direct edges had already marked ([#136](https://github.com/Ian-stetsenko/lore-protocol/issues/136)).
 - **Dependencies**: `domain.ts`, `constants.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `why`), `main.ts`.
 - **Key methods**: `resolve()`, `filterActive()`.
+- **Tie rule**: when several atoms supersede the same id, `resolve()` sorts the edge atoms by author date, then Lore-id, and keeps the first superseder, so `supersededBy` is the same whatever the input order or the split between `atoms` and `supersedingAtoms` ([#123](https://github.com/Ian-stetsenko/lore-protocol/issues/123)).
 
 #### `src/services/staleness-detector.ts`
 - **Contains**: `StalenessDetector` class.
@@ -242,9 +250,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Key methods**: `analyze(atoms, supersessionMap, overrides?)`. `overrides` is a `Partial<LoreConfig['stale']>`; each defined field replaces the config threshold (`stale --older-than` / `--drift` pass theirs), and reason descriptions print the effective value, e.g. `(threshold: 30d)`.
 
 #### `src/services/commit-builder.ts`
-- **Contains**: `CommitInput` interface, `CommitBuilder` class.
-- **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building.
-- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Contains**: `CommitInput` interface, `CommitValidationContext` interface, `CommitBuilder` class.
+- **Single Responsibility**: Builds a complete git commit message string from structured input (intent, body, trailers) and validates the input before building. `validate(input, { emptyCommit })` applies the `empty-commit-trailers` rule when the commit will change no files; the context defaults to `{ emptyCommit: false }`.
+- **Dependencies**: `TrailerParser`, `LoreIdGenerator`, `LoreConfig`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `commit.ts`, `main.ts`.
 - **Key methods**: `build()`, `validate()`.
 
@@ -252,6 +260,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `findTrailerCountIssues(countOf)` pure function.
 - **Single Responsibility**: The `trailer-count` rule: one `warning` per array trailer with more than `MAX_TRAILER_VALUES` values, message `More than 5 values for <key> (got N)`. Shared so `lore commit` and `lore validate` cannot drift.
 - **Dependencies**: `domain.ts`, `output.ts`, `constants.ts`.
+- **Dependents**: `CommitBuilder`, `Validator`.
+
+#### `src/services/empty-commit-rule.ts`
+- **Contains**: `findEmptyCommitTrailerIssues(countOf)` pure function.
+- **Single Responsibility**: The `empty-commit-trailers` rule: one `warning` when a commit that changes no files carries `Constraint`, `Rejected` or `Directive` values (`DECISION_TRAILER_KEYS`), because path queries never show a file-less commit. The message names each trailer with its count, for example `... never show its Constraint (2), Directive (1). ...`. Shared, like `trailer-count-rule.ts`, so `lore commit` and `lore validate` cannot drift.
+- **Dependencies**: `output.ts`, `constants.ts`.
 - **Dependents**: `CommitBuilder`, `Validator`.
 
 #### `src/services/squash-merger.ts`
@@ -262,11 +276,34 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Key methods**: `merge()`.
 
 #### `src/services/validator.ts`
-- **Contains**: `Validator` class.
-- **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 10 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, and reference existence.
-- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Contains**: `Validator` class, `ValidatorOptions` interface.
+- **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 11 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, reference existence, and decision trailers on a commit that changes no files (`empty-commit-trailers`).
+- **Files known**: `validate(commits, { filesKnown })` defaults to `{ filesKnown: true }`. Rule 11 runs only when the file list is real and empty and the commit is not a merge (`RawCommit.isMerge`). Hook mode passes `{ filesKnown: false }` because the commit does not exist yet, so the hook never raises the rule. Merge commits are skipped: git lists no files for them, yet a conflict-resolving merge does show up in path queries; a clean merge does not, but telling the two apart needs a diff per merge, so the rule errs toward no warning.
+- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.
+
+#### `src/services/pending-commit-message-parser.ts`
+- **Contains**: `PendingCommitMessageParser` class, `PendingMessageSettings` interface.
+- **Single Responsibility**: Turns the commit-msg hook's message file into the `RawCommit` that `git log` will report once the commit exists (#122). git runs the hook before its own cleanup, so the file can still hold comment lines and, with `commit -v`, a scissors line plus the diff. The parser mirrors git:
+  - It cuts at `<commentChar> ------------------------ >8 ------------------------` when that line ends in a bare LF (git does not cut at a CRLF one) and is followed by a comment line (git's "Do not modify or remove the line above.", which is localised). git cuts there with or without an editor; a scissors line typed into a `-m` message has no such comment after it and is kept, as git keeps it.
+  - "An editor was used" means `GIT_EDITOR` is not `:` (git sets `:` for `-m`, `-F` and `--no-edit`) or the verbose scissors pair is present (git writes its template only when it set up an editor).
+  - Comment lines are stripped under `commit.cleanup=strip`, or under the default mode when an editor was used; `whitespace`, `scissors` and `verbatim` keep them. git's stripspace (trailing space/tab/CR, collapsed and trimmed blank lines) applies except under `verbatim`.
+  - Subject = first paragraph, lines joined with spaces (`%s`); body = the rest (`%b`); trailers = `TrailerParser.extractTrailerBlock(body)` with comment lines skipped, as `%(trailers)` does.
+  - `core.commentChar=auto` is inferred from the scissors pair, else from the template's last line, else `#`; without an editor, no line is a comment.
+- **Known limits**: the `git commit --cleanup=<mode>` flag is invisible to the hook (only `commit.cleanup` is honoured). With `GIT_EDITOR=:` exported and no `-v`, git still strips its template's comment lines but the parser keeps them; trailers are still found, `message-length` may count them.
+- **Pattern**: Pure Fabrication (GRASP). Pure: settings arrive in `PendingMessageSettings`; the clock is injected.
+- **Dependencies**: `TrailerParser` (`extractTrailerBlock`), `RawCommit`.
+- **Dependents**: `PendingCommitReader`, `main.ts`.
+- **Key methods**: `parse(content, settings)`.
+
+#### `src/services/pending-commit-reader.ts`
+- **Contains**: `PendingCommitReader` class.
+- **Single Responsibility**: Reads the hook's message file plus `core.commentString` (git 2.45+, preferred), `core.commentChar` and `commit.cleanup` through `IGitConfigReader`, and passes them with the injected `GIT_EDITOR` value to `PendingCommitMessageParser`.
+- **Pattern**: Information Expert for which git settings matter to the cleanup; keeps `validate.ts` a thin controller.
+- **Dependencies**: `IGitConfigReader`, `PendingCommitMessageParser`, Node.js `fs/promises`.
+- **Dependents**: `validate.ts`, `main.ts` (which injects `process.env.GIT_EDITOR` only).
+- **Key methods**: `read(commitMsgFile)`.
 
 #### `src/services/config-loader.ts`
 - **Contains**: `ConfigLoader` class.
@@ -278,9 +315,12 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/git-client.ts`
 - **Contains**: `GitClient` class.
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
-- **Dependencies**: `IGitClient`, `errors.ts`, Node.js `child_process`.
-- **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient`).
-- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`.
+- **`log()` with `--follow`** (`GIT_FOLLOW_ARG`, detected among the options before `--` by `hasGitFlag()`, as `-L` is): git applies `--grep` and `--author` before `--follow` tracks a rename, so a rename commit they drop hides the file's earlier names. `logFollowingRenames()` therefore walks hashes only (`git log --follow --format=%H` with the walk args such as `--since` and the pathspec), then reads the commits with `git log --no-walk=unsorted --format=<LOG_FORMAT> <commit filters> <hashes>`, so git still applies the message pre-filters and `--author`, in walk order; `--max-count` is applied to the result. `--follow` and `-L` cannot be re-run with `--full-diff`, so their changed files are listed by hash. Both by-hash passes run 500 hashes per call (`NO_WALK_HASH_CHUNK`) to stay under the Windows command-line limit.
+- **Dependencies**: `IGitClient` (and `GIT_FOLLOW_ARG`, `driftQueryKey` from `interfaces/git-client.ts`), `IGitConfigReader`, `errors.ts`, Node.js `child_process`.
+- **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient` or `IGitConfigReader`).
+- **Key methods**: `log()`, `blame()`, `commit()` (`CommitOptions`: `amend`, `noEdit`, `allowEmpty`), `getConfig()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `countCommitsSinceBatch()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only -z --full-tree HEAD`: real paths, like `filesChanged`), `getHeadPathType()` (`git ls-tree HEAD -- :(literal)<path>`: git resolves the path like the later `git log -- <path>`, relative, absolute, through symlinks; `.`/`..` are trees; null when HEAD lacks the path).
+- **Drift rule**: `countCommitsSinceBatch()` (one `git log -c --name-only` pass over HEAD) and its per-file fallback `countCommitsSince()` (`git log --full-history -z -c --name-only <atom>..HEAD -- :(top,literal)<path>`) count the same thing: commits since the atom that touched the file, on every branch, with a merge counted only when its result differs from each parent. Plain `rev-list --count -- <path>` is not equivalent: its TREESAME pruning drops side-branch changes a merge discarded or a later commit reverted ([#124](https://github.com/Ian-stetsenko/lore-protocol/issues/124)). Both pass the same `DRIFT_DIFF_ARGS`; only the fallback adds `--full-history`, because only it has a pathspec. Both read paths with `-z`, so non-ASCII names and names with tabs, quotes or newlines compare as real paths on both sides ([#134](https://github.com/Ian-stetsenko/lore-protocol/issues/134)).
+- **Paths are real file names**: every GitClient call that lists paths (`log --name-only`, `diff-tree`, `ls-tree`) passes `-z` and splits on NUL (`parsePathRecords()`, `splitNulPaths()`), so `core.quotePath` never C-quotes them. `filesChanged`, `listHeadFiles()` and drift paths all hold real repo-relative names with `/` separators, on Windows too.
 
 #### `src/services/terminal-prompt.ts`
 - **Contains**: `TerminalPrompt` class.
@@ -352,9 +392,15 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/helpers/path-query.ts`
 - **Contains**: `PathQueryDeps` interface, `PathQueryCommandOptions` interface, `executePathQuery()` function, `addPathQueryOptions()` function.
-- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
+- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work. `--follow-renames` (issue #108) travels in the git args (`--follow`), not in `PathQueryOptions`; `planQuery()` rejects it with `--scope` and resolves the file target through `resolveFollowRenamesArgs()` before any git walk starts. The target/scope query and the superseding-atom walk then run together under one `Promise.all`, so a failing query never leaves the walk's rejection unhandled.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IGitClient` (`getHeadPathType` only), `IOutputFormatter`, `LoreConfig`, `follow-renames.ts`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
+
+#### `src/commands/helpers/follow-renames.ts`
+- **Contains**: `FollowRenamesDeps` interface, `resolveFollowRenamesArgs()` function.
+- **Single Responsibility**: Turns a parsed `--follow-renames` target into git log arguments: `PathResolver.toGitLogArgs(target, { followRenames: true })`, then, for a file target, asks HEAD (`IGitClient.getHeadPathType`) and rejects a `tree` with the directory error, since `src/services` without a trailing slash classifies as a file. A path HEAD lacks (an earlier name) is followed.
+- **Dependencies**: `PathResolver` (`toGitLogArgs`, `unfollowableTargetError`), `IGitClient` (`getHeadPathType`), `query.ts`.
+- **Dependents**: `path-query.ts`, `log.ts`.
 
 #### `src/commands/helpers/output-detail.ts`
 - **Contains**: `createCompactOption()` (a Commander `Option` for `--compact`), `toOutputDetail(compact)`.
@@ -411,8 +457,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/log.ts`
 - **Contains**: `registerLogCommand()` function.
-- **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`).
-- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types.
+- **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`). `--follow-renames` (issue #108) takes exactly one path that is not a line range and resolves it through `resolveFollowRenamesArgs()`; zero or several paths, a line range, a directory or a glob exit 1 before any git walk starts. Without the flag the paths pass through unchanged.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IGitClient` (`getHeadPathType` only), `IOutputFormatter`, `follow-renames.ts`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, types.
 
 #### `src/commands/stale.ts`
 - **Contains**: `registerStaleCommand()` function.
@@ -428,14 +474,16 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/commands/commit.ts`
 - **Contains**: `registerCommitCommand()` function plus input-parsing and interactive-collection helpers.
 - **Single Responsibility**: Creates Lore-enriched commits. Supports four input modes: stdin JSON (default), file JSON, CLI flags, and interactive prompts.
-- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
+- **Empty commits (`--allow-empty`)**: the staged-changes guard runs first, before any input is read or references are checked. Without the flag a new commit with nothing staged throws `NoStagedChangesError` (exit 3), whose message names `--allow-empty`. With the flag and nothing staged the commit is empty: `git commit --allow-empty` runs and `CommitBuilder.validate` gets `{ emptyCommit: true }`. On `--amend --allow-empty` with nothing staged the commit is empty when `getFilesChanged('HEAD')` lists no files (`getFilesChanged` passes `--root`, so a root HEAD lists its files; a merge HEAD lists none, so amending one gets the warning, which strict mode turns into an error, as path queries also skip merges); `--amend` without the flag is never treated as empty, because git refuses that amend itself. `--amend --no-edit --allow-empty` passes the flag through to git. `allowEmpty` is in `NON_INPUT_KEYS`, so it never trips the `--no-edit` input-conflict check. A file-less commit that carries only `Supersedes` is the intended use: it retires atoms, and every query resolves supersession HEAD-wide.
+- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, `empty-commit-trailers`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
 - **Dependencies**: `CommitBuilder`, `IGitClient`, `IOutputFormatter`, `IPrompt`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/validate.ts`
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
 - **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
-- **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
+- **Hook mode parsing**: delegates to `PendingCommitReader.read(file)`, so in the usual flows hook mode reports what range mode reports after the commit (#122). The exception is `empty-commit-trailers`: the hook cannot know the commit's files and calls `Validator.validate` with `{ filesKnown: false }`; range modes pass `{ filesKnown: true }`.
+- **Dependencies**: `Validator`, `IGitClient`, `PendingCommitReader`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
 - **Contains**: `registerSquashCommand()` function.
@@ -444,9 +492,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/doctor.ts`
 - **Contains**: `registerDoctorCommand()` function plus health-check helpers.
-- **Single Responsibility**: Runs five health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, and the commit-msg hook. `--all` widens the Lore-id uniqueness check to every ref.
+- **Single Responsibility**: Runs six health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, the commit-msg hook, and orphaned atoms. `--all` widens the Lore-id uniqueness check to every ref.
 - **Commit-msg hook check**: `IHookInstaller.inspect(repoRoot)` compares the installed hook with the script the current config generates. `current` is ok; `stale` (a Lore hook from an older CLI or an older `[hooks]` config) is a warning, ``commit-msg hook is out of date; run `lore hooks install` ``; `absent` and `foreign` (a hook Lore does not manage) are info. Outside a git repository the check is info and skipped.
-- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
+- **Orphaned atoms check**: over the scanned atoms, the active ones (per `SupersessionResolver`) that change files and carry a `DECISION_TRAILER_KEYS` trailer (Constraint, Rejected, Directive) are candidates. A candidate whose every changed file is absent from `IGitClient.listHeadFiles()` is reported as info, one detail line per atom listing up to three files then `(+N more)`. A renamed-away file counts as gone. An atom on a commit that deleted all its files is reported too; it can be left as is (path queries on the deleted path still find it) or superseded by an atom on a surviving file. With no candidates the HEAD tree is never listed; a `GitError` from the listing gives one `Orphaned atoms (skipped)` warning. The exit code is unaffected.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`, `trailer-presence.ts`.
 
 ### Entry Point
 
@@ -466,7 +515,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 **Why**: The volatile git CLI (which uses `child_process.execFile`, custom format strings, and porcelain output) is wrapped behind the stable `IGitClient` domain interface. The `GitClient` class translates between the git binary's text-based protocol and the application's `RawCommit`/`BlameLine` types.
 
-**How**: `GitClient implements IGitClient`. The `exec()` private method runs git commands and converts errors to `GitError`. Private parser methods (`parseLogOutput`, `parseLFlagOutput`, `parseBlameOutput`) adapt git's various output formats into the application's data structures.
+**How**: `GitClient implements IGitClient`. The `exec()` private method runs the read commands whose output is parsed (`PINNED_SUBCOMMANDS`: `log`, `diff`, `diff-tree`, `ls-tree`, `blame`) with `PINNED_CONFIG` (`-c diff.relative=false -c log.follow=false -c log.showRoot=true -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8`), so user settings cannot change parsed output, and converts errors to `GitError`. `commit` is not pinned: git exports `-c` settings to the hooks it runs (`GIT_CONFIG_PARAMETERS`), and a user's hooks must see the user's config. Every `git log` call passes an explicit `--format`; `-L` included: the line-range walk prints only `%H` records and the commits are read by hash with `LOG_FORMAT`, so git's default, user-configurable log output (log.date, format.pretty, notes) is never parsed. Private parser methods (`parseLogOutput`, `parseFilesChangedOutput`, `parseBlameOutput`) adapt git's output formats into the application's data structures.
 
 ---
 
@@ -573,7 +622,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 ### S -- Single Responsibility Principle
 
 **Followed well:**
-- Every service class has a clear, single responsibility. `TrailerParser` only parses/serializes. `PathResolver` only resolves targets. `LoreIdGenerator` only generates IDs. `SupersessionResolver` only computes supersession chains.
+- Every service class has a clear, single responsibility. `TrailerParser` only parses/serializes. `PathResolver` only resolves targets. `LoreIdGenerator` only generates IDs. `SupersessionResolver` only computes supersession status.
 - The `CommitBuilder` separates validation (`validate()`) from message construction (`build()`), but both relate to the single responsibility of "preparing a commit message."
 - Commands are thin controllers. Business logic is in services.
 - The `path-query.ts` helper eliminates duplication across five commands by extracting the shared pipeline.
@@ -612,6 +661,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 - `IPrompt` is focused (5 methods, all related to prompting).
 - `IConfigLoader` is minimal (3 methods).
 - `IGitClient` has 9 methods, which is on the boundary but acceptable because all callers use a subset and the interface represents a single external system.
+- Reading git configuration is a separate `IGitConfigReader` (one method) rather than another `IGitClient` method; `GitClient` implements both.
 
 **Gaps / Risks:**
 - `IOutputFormatter` has 7 methods. All current implementers (`TextFormatter`, `JsonFormatter`) implement all 7. However, if a formatter only needed to support queries (not validation, staleness, etc.), it would be forced to implement unused methods. Splitting into `IQueryFormatter`, `IValidationFormatter`, etc. would improve ISP but might be premature given only two implementers exist.
@@ -1067,7 +1117,7 @@ tests/
 - `TrailerParser` -- parse, serialize, roundtrip, containsLoreTrailers, extractTrailerBlock.
 - `PathResolver` -- target parsing (file, line-range, directory, glob), toGitLogArgs, toGitBlameArgs.
 - `LoreIdGenerator` -- generates valid 8-char hex, randomness.
-- `SupersessionResolver` -- direct supersession, transitive chains, filterActive.
+- `SupersessionResolver` -- direct supersession, chains (immediate superseder per link), order independence, filterActive.
 - `CommitBuilder` -- build message structure, validate rules.
 - `SquashMerger` -- trailer merging, enum conservatism, body concatenation, external-only references.
 - `StalenessDetector` -- age, drift, low-confidence, expired hints, orphaned dependencies.

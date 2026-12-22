@@ -6,10 +6,12 @@ import type {
   BlameLine,
   CommitResult,
   CommitOptions,
+  HeadObjectType,
   LogOptions,
   DriftQuery,
 } from '../interfaces/git-client.js';
-import { driftQueryKey } from '../interfaces/git-client.js';
+import { driftQueryKey, GIT_FOLLOW_ARG } from '../interfaces/git-client.js';
+import type { IGitConfigReader } from '../interfaces/git-config-reader.js';
 import { GitError } from '../util/errors.js';
 
 const execFile = promisify(execFileCb);
@@ -18,9 +20,9 @@ const execFile = promisify(execFileCb);
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 
 /**
- * Buffer for the whole-history `--name-only` walk behind countCommitsSinceBatch,
- * whose output grows with history size (roughly 50 bytes per commit plus one
- * line per changed file).
+ * Buffer for history-length `--name-only` walks (countCommitsSinceBatch and
+ * its per-file fallback countCommitsSince), whose output grows with history
+ * size (roughly 50 bytes per commit plus one line per changed file).
  */
 const HISTORY_WALK_MAX_BUFFER = 256 * 1024 * 1024;
 
@@ -39,10 +41,106 @@ const RECORD_SEP = '\x1E';
 
 /**
  * Git log format string using git's %xNN hex escape syntax.
- * Fields: hash, ISO date, author email, subject, body, trailers.
+ * Fields: hash, ISO date, author email, subject, body, trailers, parent hashes.
  * Fields separated by Unit Separator (1F), records by Record Separator (1E).
  */
-const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E';
+const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1F%P%x1E';
+
+/** `git config --get` exits 1 when the key is not set. */
+const GIT_CONFIG_KEY_NOT_SET_EXIT_CODE = 1;
+
+/**
+ * Config pinned on the git calls whose output GitClient parses (see
+ * PINNED_SUBCOMMANDS), as leading `-c` pairs, which work on every git
+ * version, so a user's settings cannot change that output:
+ * - diff.relative=false: a user's `diff.relative = true` would make
+ *   --name-only paths cwd-relative and drop files outside cwd when run from
+ *   a subdirectory.
+ * - log.follow=false: `log.follow = true` turns every single-path log into
+ *   --follow, which rejects --full-diff and silently follows renames.
+ *   An explicit --follow (--follow-renames) still works.
+ * - log.showRoot=true: with `false`, a root commit lists no changed files.
+ * - log.showSignature=false: signature checks print gpg lines between the
+ *   formatted records.
+ * - i18n.logOutputEncoding=UTF-8: output is decoded as UTF-8.
+ * Settings that only shape git's default, human-facing output (log.date,
+ * format.pretty, log.abbrevCommit, log.decorate, notes, color.*) need no pin
+ * because every log call passes an explicit --format, -L included.
+ */
+const PINNED_CONFIG: readonly string[] = [
+  'diff.relative=false',
+  'log.follow=false',
+  'log.showRoot=true',
+  'log.showSignature=false',
+  'i18n.logOutputEncoding=UTF-8',
+].flatMap((setting) => ['-c', setting]);
+
+/**
+ * Subcommands that get PINNED_CONFIG: the read commands whose output is
+ * parsed. `commit` is deliberately absent: git exports `-c` settings to the
+ * hooks it runs (GIT_CONFIG_PARAMETERS), so pinning it would change the
+ * config a user's pre-commit or commit-msg hook sees.
+ */
+const PINNED_SUBCOMMANDS: ReadonlySet<string> = new Set(['log', 'diff', 'diff-tree', 'ls-tree', 'blame']);
+
+/** A full SHA-1 or SHA-256 commit hash. */
+const FULL_HASH_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/**
+ * `git log` options that decide which commits count as drift, shared by
+ * countCommitsSinceBatch and countCommitsSince so the two cannot disagree.
+ * This `-c` follows the `log` subcommand: it is the combined-diff option,
+ * which lists a merge's file only when the result differs from every parent.
+ */
+const DRIFT_DIFF_ARGS = ['-c', '--name-only', '--no-renames'] as const;
+
+/**
+ * Path listings are read NUL-terminated (`-z`): git then prints every path
+ * as is, with no core.quotePath C-quoting of non-ASCII bytes, tabs, quotes
+ * or newlines, so stored paths are the real file names.
+ */
+const NUL = '\0';
+
+/** One `--format=%x1E<header> -z --name-only` record: its header and its files. */
+interface PathRecord {
+  readonly header: string;
+  readonly files: readonly string[];
+}
+
+/**
+ * Parse `git log -z --name-only --format=%x1E<header>` output. With -z git
+ * ends each header and each path with NUL and puts one newline before a
+ * commit's first path, so the stream splits into NUL-separated tokens where
+ * a token starting with 0x1E opens a record. Commits without files (merges,
+ * empty commits) are records with no files.
+ */
+function parsePathRecords(stdout: string): PathRecord[] {
+  const records: { header: string; files: string[] }[] = [];
+  for (const token of stdout.split(NUL)) {
+    if (token.startsWith(RECORD_SEP)) {
+      records.push({ header: token.slice(RECORD_SEP.length), files: [] });
+      continue;
+    }
+    const current = records[records.length - 1];
+    if (!current || token.length === 0) continue;
+    current.files.push(current.files.length === 0 && token.startsWith('\n') ? token.slice(1) : token);
+  }
+  return records;
+}
+
+/** Split NUL-terminated `-z` path output into paths. */
+function splitNulPaths(stdout: string): string[] {
+  return stdout.split(NUL).filter(path => path.length > 0);
+}
+
+/** The git subcommand in an argument list, skipping leading `-c <name=value>` pairs. */
+function subcommandOf(args: readonly string[]): string | undefined {
+  let index = 0;
+  while (args[index] === '-c') {
+    index += 2;
+  }
+  return args[index];
+}
 
 /**
  * Blame porcelain line pattern.
@@ -71,6 +169,96 @@ const LORE_ONLY_ARGS: readonly string[] = ['--extended-regexp', '--grep=^Lore-id
 const SUPERSEDES_ONLY_PATTERN = '^Supersedes[[:space:]]*:';
 
 /**
+ * Hashes per `git log --no-walk` call in the by-hash passes. 500 hashes of
+ * 41 characters stay well under the 32,767-character Windows command line.
+ */
+const NO_WALK_HASH_CHUNK = 500;
+
+/**
+ * git log options that select commits by message or identity. git applies
+ * them before --follow tracks a rename, so under --follow they move from the
+ * rename walk to the --no-walk pass over its hashes (see logFollowingRenames).
+ */
+const COMMIT_FILTER_OPTIONS: ReadonlySet<string> = new Set([
+  '--all-match',
+  '--invert-grep',
+  '--extended-regexp',
+  '-E',
+  '--regexp-ignore-case',
+  '-i',
+  '--fixed-strings',
+  '-F',
+  '--basic-regexp',
+  '--perl-regexp',
+  '-P',
+]);
+const COMMIT_FILTER_PREFIXES: readonly string[] = ['--grep=', '--author=', '--committer='];
+
+/** `--max-count=<n>` and `-n<n>`; `-n <n>` is handled as a pair. */
+const MAX_COUNT_PATTERN = /^(?:--max-count=|-n)(\d+)$/;
+
+/** Rename-walk arguments split from the commit filters git must not see first. */
+interface FollowQuery {
+  readonly walkArgs: readonly string[];
+  readonly filterArgs: readonly string[];
+  readonly maxCount: number | null;
+}
+
+/**
+ * Whether `flag` appears among the options of a git argument list, i.e.
+ * before any `--` pathspec separator. Matches the bare flag and its stuck
+ * value forms (`--flag=x`, `-Lx`).
+ */
+function hasGitFlag(args: readonly string[], flag: string): boolean {
+  const separatorIndex = args.indexOf('--');
+  const options = separatorIndex === -1 ? args : args.slice(0, separatorIndex);
+  const stuckPrefix = flag.startsWith('--') ? `${flag}=` : flag;
+  return options.some(arg => arg === flag || arg.startsWith(stuckPrefix));
+}
+
+/**
+ * Split `--follow` log args into the rename walk (revisions, dates,
+ * pathspec), the commit filters (--grep, --author, their modifiers) and
+ * --max-count, which counts commits that pass the filters.
+ */
+function splitFollowArgs(args: readonly string[]): FollowQuery {
+  const separatorIndex = args.indexOf('--');
+  const options = separatorIndex === -1 ? args : args.slice(0, separatorIndex);
+  const pathspec = separatorIndex === -1 ? [] : args.slice(separatorIndex);
+  const walkArgs: string[] = [];
+  const filterArgs: string[] = [];
+  let maxCount: number | null = null;
+
+  for (let index = 0; index < options.length; index += 1) {
+    const arg = options[index];
+    const pairedCount = arg === '-n' ? options[index + 1] : undefined;
+    const countMatch = MAX_COUNT_PATTERN.exec(pairedCount === undefined ? arg : `-n${pairedCount}`);
+    if (countMatch) {
+      maxCount = parseInt(countMatch[1], 10);
+      if (pairedCount !== undefined) index += 1;
+    } else if (COMMIT_FILTER_OPTIONS.has(arg) || COMMIT_FILTER_PREFIXES.some(prefix => arg.startsWith(prefix))) {
+      filterArgs.push(arg);
+    } else {
+      walkArgs.push(arg);
+    }
+  }
+
+  return { walkArgs: [...walkArgs, ...pathspec], filterArgs, maxCount };
+}
+
+/** Path spellings that always name a directory: `.`, `..` or ending in one. */
+const DOT_DIRECTORY_PATTERN = /(^|[\\/])\.\.?[\\/]?$/;
+
+/** Split a list into consecutive chunks of at most `size` items. */
+function chunked<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    chunks.push(items.slice(offset, offset + size));
+  }
+  return chunks;
+}
+
+/**
  * Escape regex metacharacters for a POSIX ERE --grep pattern. Escaping any
  * other character is undefined behaviour in POSIX, so only these are escaped.
  */
@@ -84,7 +272,7 @@ function escapeEre(value: string): string {
  * GoF: Adapter -- adapts the volatile git CLI to a stable domain interface.
  * SOLID: DIP -- services depend on IGitClient, not child_process.
  */
-export class GitClient implements IGitClient {
+export class GitClient implements IGitClient, IGitConfigReader {
   private readonly cwd: string;
 
   constructor(cwd?: string) {
@@ -92,6 +280,23 @@ export class GitClient implements IGitClient {
   }
 
   async log(args: readonly string[], options?: LogOptions): Promise<readonly RawCommit[]> {
+    const effectiveArgs = this.withMessagePreFilters(args, options);
+    const isFollow = hasGitFlag(effectiveArgs, GIT_FOLLOW_ARG);
+    const hasLFlag = hasGitFlag(effectiveArgs, '-L');
+
+    const commits = await this.readCommits(effectiveArgs, isFollow, hasLFlag);
+
+    if (options?.skipFilesChanged) {
+      return commits;
+    }
+
+    // -L and --follow cannot be re-run with --full-diff, so their files are
+    // listed by hash.
+    return this.withFilesChanged(commits, effectiveArgs, hasLFlag || isFollow);
+  }
+
+  /** Prepend the git-level message pre-filters LogOptions asks for. */
+  private withMessagePreFilters(args: readonly string[], options?: LogOptions): readonly string[] {
     let effectiveArgs: readonly string[] = options?.loreOnly ? [...LORE_ONLY_ARGS, ...args] : args;
     if (options?.scope) {
       // Conventional-commit scope pushdown: git skips commits whose message
@@ -117,23 +322,75 @@ export class GitClient implements IGitClient {
         ...effectiveArgs,
       ];
     }
-    const hasLFlag = effectiveArgs.some(arg => arg.startsWith('-L'));
+    return effectiveArgs;
+  }
 
-    const baseArgs = hasLFlag
-      ? ['log', ...effectiveArgs]
-      : ['log', `--format=${LOG_FORMAT}`, ...effectiveArgs];
-
-    const stdout = await this.exec(baseArgs);
-
-    const commits = hasLFlag
-      ? this.parseLFlagOutput(stdout)
-      : this.parseLogOutput(stdout);
-
-    if (options?.skipFilesChanged) {
-      return commits;
+  private async readCommits(
+    effectiveArgs: readonly string[],
+    isFollow: boolean,
+    hasLFlag: boolean,
+  ): Promise<readonly RawCommit[]> {
+    if (isFollow) {
+      return this.logFollowingRenames(effectiveArgs);
     }
+    if (hasLFlag) {
+      return this.logLineRange(effectiveArgs);
+    }
+    return this.parseLogOutput(await this.exec(['log', `--format=${LOG_FORMAT}`, ...effectiveArgs]));
+  }
 
-    return this.withFilesChanged(commits, effectiveArgs, hasLFlag);
+  /**
+   * `git log --follow` in two steps. git applies --grep and --author before
+   * --follow tracks a rename, so a rename commit they drop (a plain `git mv`
+   * without a Lore-id, say) hides every commit made under the file's earlier
+   * names. The walk therefore lists hashes with no commit filters, and a
+   * --no-walk=unsorted pass over those hashes applies the filters in walk
+   * order; --max-count then counts the commits that passed, as it would
+   * without --follow.
+   */
+  private async logFollowingRenames(args: readonly string[]): Promise<readonly RawCommit[]> {
+    const { walkArgs, filterArgs, maxCount } = splitFollowArgs(args);
+    const walkOutput = await this.exec(['log', '--format=%H', ...walkArgs], HISTORY_WALK_MAX_BUFFER);
+    const hashes = walkOutput.split('\n').filter(line => line.length > 0);
+    return this.readCommitsByHash(hashes, filterArgs, maxCount);
+  }
+
+  /**
+   * `git log -L` in two steps: the -L walk prints only a hash record per
+   * commit (`-s` drops the patch), and the commits are read by hash with
+   * LOG_FORMAT. git's default -L output follows user settings (log.date,
+   * format.pretty, log.abbrevCommit, notes), so it is never parsed.
+   */
+  private async logLineRange(args: readonly string[]): Promise<readonly RawCommit[]> {
+    const stdout = await this.exec(['log', '-s', '--format=%x1E%H', ...args]);
+    // Each record starts with its hash line; anything after it (a patch, on a
+    // git that ignores -s with -L) is skipped.
+    const hashes = stdout
+      .split(RECORD_SEP)
+      .map((record) => record.split('\n', 1)[0].trim())
+      .filter((line) => FULL_HASH_PATTERN.test(line));
+    return this.readCommitsByHash(hashes);
+  }
+
+  /**
+   * Read commits by hash with LOG_FORMAT, in the given order, NO_WALK_HASH_CHUNK
+   * hashes per `git log --no-walk=unsorted` call. filterArgs (--grep,
+   * --author, ...) drop commits; maxCount caps the commits that pass.
+   */
+  private async readCommitsByHash(
+    hashes: readonly string[],
+    filterArgs: readonly string[] = [],
+    maxCount: number | null = null,
+  ): Promise<readonly RawCommit[]> {
+    const commits: RawCommit[] = [];
+    for (const chunk of chunked(hashes, NO_WALK_HASH_CHUNK)) {
+      if (maxCount !== null && commits.length >= maxCount) break;
+      const stdout = await this.exec([
+        'log', '--no-walk=unsorted', `--format=${LOG_FORMAT}`, ...filterArgs, ...chunk,
+      ]);
+      commits.push(...this.parseLogOutput(stdout));
+    }
+    return maxCount === null ? commits : commits.slice(0, maxCount);
   }
 
   async blame(file: string, lineStart: number, lineEnd: number): Promise<readonly BlameLine[]> {
@@ -152,9 +409,26 @@ export class GitClient implements IGitClient {
     return this.parseBlameOutput(stdout);
   }
 
+  async getConfig(key: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFile('git', ['config', '--get', key], {
+        cwd: this.cwd,
+        encoding: 'utf-8',
+      });
+      return stdout.replace(/\n$/, '');
+    } catch (error: unknown) {
+      if ((error as { code?: unknown }).code === GIT_CONFIG_KEY_NOT_SET_EXIT_CODE) {
+        return null;
+      }
+      const stderr = (error as { stderr?: string }).stderr ?? String(error);
+      throw new GitError(`git config failed: ${stderr}`);
+    }
+  }
+
   async commit(message: string, options?: CommitOptions): Promise<CommitResult> {
     const args = ['commit'];
     if (options?.amend) args.push('--amend');
+    if (options?.allowEmpty) args.push('--allow-empty');
     if (options?.noEdit) {
       args.push('--no-edit');
     } else {
@@ -203,10 +477,14 @@ export class GitClient implements IGitClient {
       'diff-tree',
       '--no-commit-id',
       '--name-only',
+      '-z',
       '-r',
+      // A root commit has no parent to diff against: without --root it
+      // would list no files and read as an empty commit.
+      '--root',
       commitHash,
     ]);
-    return stdout.trim().split('\n').filter(line => line.length > 0);
+    return splitNulPaths(stdout);
   }
 
   /**
@@ -224,24 +502,23 @@ export class GitClient implements IGitClient {
    * merge commits list no files either way; root commits now list their
    * files (diff-tree without --root always showed none).
    *
-   * The -L flag does not support --format, so there the already-parsed
-   * hashes are queried via --no-walk instead.
+   * -L cannot be re-run with --name-only (its diff is the line range), and
+   * --follow needs exactly one pathspec and rejects --full-diff, so for both
+   * the already-parsed hashes are listed via --no-walk instead, in chunks of
+   * NO_WALK_HASH_CHUNK hashes.
    */
   private async withFilesChanged(
     commits: readonly RawCommit[],
     args: readonly string[],
-    hasLFlag: boolean,
+    listByHash: boolean,
   ): Promise<readonly RawCommit[]> {
     if (commits.length === 0) {
       return commits;
     }
 
-    const nameArgs = hasLFlag
-      ? ['--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...commits.map(c => c.hash)]
-      : ['--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args];
-
-    const stdout = await this.exec(['log', ...nameArgs]);
-    const filesByHash = this.parseFilesChangedOutput(stdout);
+    const filesByHash = listByHash
+      ? await this.listFilesByHash(commits.map(c => c.hash))
+      : await this.listFilesByRange(args);
 
     return commits.map(commit => ({
       ...commit,
@@ -249,61 +526,85 @@ export class GitClient implements IGitClient {
     }));
   }
 
-  /**
-   * Parse `git log --name-only --format=%x1E%H` output into a hash -> files map.
-   * Each record is "<hash>\n\n<file per line>"; commits without a diff (merges)
-   * emit only the hash line. Paths cannot contain \n and a 0x1E byte in a
-   * path is pathological, so the split is unambiguous.
-   */
-  private parseFilesChangedOutput(stdout: string): Map<string, readonly string[]> {
-    const map = new Map<string, readonly string[]>();
-    if (!stdout.trim()) {
-      return map;
-    }
-
-    for (const chunk of stdout.split(RECORD_SEP)) {
-      if (!chunk.trim()) continue;
-      const separatorIndex = chunk.indexOf('\n\n');
-      if (separatorIndex === -1) {
-        map.set(chunk.trim(), []);
-        continue;
-      }
-      const hash = chunk.slice(0, separatorIndex).trim();
-      const files = chunk
-        .slice(separatorIndex + 2)
-        .split('\n')
-        .filter(line => line.length > 0);
-      map.set(hash, files);
-    }
-
-    return map;
+  /** Changed files of every commit the log args select, in one pass. */
+  private async listFilesByRange(args: readonly string[]): Promise<Map<string, readonly string[]>> {
+    const stdout = await this.exec([
+      'log', '-z', '--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args,
+    ]);
+    return this.parseFilesChangedOutput(stdout);
   }
 
+  /**
+   * Changed files of the given commits, one `git log --no-walk` per chunk of
+   * NO_WALK_HASH_CHUNK hashes so the command line stays within OS limits.
+   */
+  private async listFilesByHash(hashes: readonly string[]): Promise<Map<string, readonly string[]>> {
+    const filesByHash = new Map<string, readonly string[]>();
+    for (const chunk of chunked(hashes, NO_WALK_HASH_CHUNK)) {
+      const stdout = await this.exec([
+        'log', '-z', '--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...chunk,
+      ]);
+      for (const [hash, files] of this.parseFilesChangedOutput(stdout)) {
+        filesByHash.set(hash, files);
+      }
+    }
+    return filesByHash;
+  }
+
+  /**
+   * Parse `git log -z --name-only --format=%x1E%H` output into a hash -> files
+   * map. Commits without a diff (merges) map to no files.
+   */
+  private parseFilesChangedOutput(stdout: string): Map<string, readonly string[]> {
+    return new Map(parsePathRecords(stdout).map(record => [record.header.trim(), record.files]));
+  }
+
+  /**
+   * Drift for one file: commits in `<since>..HEAD` whose drift listing names
+   * `path`, the same rule as countCommitsSinceBatch, so the per-file fallback
+   * agrees with the batch pass on merged histories (#124).
+   *
+   * Only this query adds `--full-history`: its pathspec would otherwise turn
+   * on TREESAME pruning and drop side-branch commits whose change a merge
+   * discarded or a later commit reverted (plain `rev-list --count -- <path>`
+   * undercounts those). The batch walk has no pathspec, so git never prunes
+   * it. The exact-path check keeps glob characters in `path` from matching
+   * other files, as the batch's exact lookup does. Each record is only a
+   * separator plus the file name, so output stays small.
+   */
   async countCommitsSince(path: string, sinceCommitHash: string): Promise<number> {
     // Paths stored in atoms are repository-relative (as git reports them),
     // while this client may run from a subdirectory. The `:(top)` pathspec
     // magic anchors the path at the repository root regardless of cwd, so
     // `lore stale` no longer reports zero drift from nested directories (#60).
+    // `literal` matches the stored path itself, never as a glob.
     const stdout = await this.exec([
-      'rev-list',
-      '--count',
+      'log',
+      '--full-history',
+      '-z',
+      ...DRIFT_DIFF_ARGS,
+      '--format=%x1E',
       `${sinceCommitHash}..HEAD`,
       '--',
-      `:(top)${path}`,
-    ]);
-    return parseInt(stdout.trim(), 10);
+      `:(top,literal)${path}`,
+    ], HISTORY_WALK_MAX_BUFFER);
+    return parsePathRecords(stdout).filter((record) => record.files.includes(path)).length;
   }
 
   /**
    * Compute drift counts for many `(sinceCommitHash, path)` pairs in a single
    * `git log --name-only --no-renames -c` pass over HEAD.
    *
-   * Replaces O(atoms * files) serial `git rev-list --count` spawns, which take
+   * Replaces O(atoms * files) serial per-file `countCommitsSince` spawns, which take
    * minutes on Windows and large lore corpora. Paths from `--name-only` are
-   * always repository-relative regardless of cwd (preserving #60). `-c` includes
-   * merge conflict resolutions so counts align with `rev-list -- <path>` on
-   * merged histories (the only residual difference is git's TREESAME side-branch
-   * pruning on reverted merges, acceptable for a drift threshold heuristic).
+   * always repository-relative regardless of cwd (preserving #60).
+   *
+   * Drift is the number of commits reachable from HEAD but not from the atom's
+   * commit that touched the file, on every branch: a walk without a pathspec
+   * does no history simplification, so side-branch commits count even when a
+   * merge kept the other side or a later commit reverted them. `-c` lists a
+   * merge only when its result differs from every parent (for example a
+   * conflict resolution). countCommitsSince applies the same rule to one file.
    */
   async countCommitsSinceBatch(
     queries: readonly DriftQuery[],
@@ -316,38 +617,30 @@ export class GitClient implements IGitClient {
     const wantedPaths = new Set(queries.map((q) => q.path));
     const stdout = await this.exec([
       'log',
+      '-z',
       `--format=%x1E%H%x1F%P`,
-      '--name-only',
-      '--no-renames',
-      '-c',
+      ...DRIFT_DIFF_ARGS,
       'HEAD',
     ], HISTORY_WALK_MAX_BUFFER);
 
     const parentsByHash = new Map<string, readonly string[]>();
     const commitsByFile = new Map<string, string[]>();
 
-    for (const chunk of stdout.split(RECORD_SEP)) {
-      if (!chunk.trim()) continue;
-      const newlineIndex = chunk.indexOf('\n');
-      const header = (newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex)).trim();
-      const [hash, parentsStr] = header.split(FIELD_SEP);
+    for (const record of parsePathRecords(stdout)) {
+      const [hash, parentsStr] = record.header.trim().split(FIELD_SEP);
       if (!hash) continue;
 
       const parents = (parentsStr ?? '').trim().split(' ').filter(Boolean);
       parentsByHash.set(hash, parents);
 
-      if (newlineIndex !== -1) {
-        const fileLines = chunk.slice(newlineIndex + 1).split(/\r?\n/);
-        for (const rawLine of fileLines) {
-          const filePath = rawLine.trim();
-          if (!filePath || !wantedPaths.has(filePath)) continue;
-          let list = commitsByFile.get(filePath);
-          if (!list) {
-            list = [];
-            commitsByFile.set(filePath, list);
-          }
-          list.push(hash);
+      for (const filePath of record.files) {
+        if (!wantedPaths.has(filePath)) continue;
+        let list = commitsByFile.get(filePath);
+        if (!list) {
+          list = [];
+          commitsByFile.set(filePath, list);
         }
+        list.push(hash);
       }
     }
 
@@ -431,6 +724,42 @@ export class GitClient implements IGitClient {
     return stdout.trim();
   }
 
+  async listHeadFiles(): Promise<ReadonlySet<string>> {
+    // --full-tree: repo-relative paths from any subdirectory, like log
+    // --name-only. -z prints real paths, as filesChanged entries are.
+    const stdout = await this.exec(
+      ['ls-tree', '-r', '--name-only', '-z', '--full-tree', 'HEAD'],
+      HISTORY_WALK_MAX_BUFFER,
+    );
+    return new Set(splitNulPaths(stdout));
+  }
+
+  async getHeadPathType(path: string): Promise<HeadObjectType | null> {
+    if (DOT_DIRECTORY_PATTERN.test(path)) {
+      return 'tree';
+    }
+    // ls-tree takes the path as a literal pathspec, so git resolves it the
+    // same way `git log -- <path>` will: relative to cwd or absolute, through
+    // symlinks, with either separator. Each line is
+    // "<mode> <type> <object>\t<path>"; a file matches one entry and a
+    // directory its own tree entry. `.` and `..` list the directory's
+    // contents instead, so they are answered above.
+    let stdout: string;
+    try {
+      stdout = await this.exec(['ls-tree', 'HEAD', '--', `:(literal)${path}`]);
+    } catch (error: unknown) {
+      if (error instanceof GitError) {
+        return null;
+      }
+      throw error;
+    }
+    const entries = stdout.split('\n').filter(line => line.length > 0);
+    if (entries.length === 0) {
+      return null;
+    }
+    return entries.length === 1 ? (entries[0].split(' ')[1] as HeadObjectType) : 'tree';
+  }
+
   /**
    * Parse the standard git log output with our custom format.
    * Records are separated by double null bytes; fields within a record
@@ -458,75 +787,8 @@ export class GitClient implements IGitClient {
         subject: fields[3].trim(),
         body: fields[4].trim(),
         trailers: fields[5].trim(),
+        isMerge: (fields[6] ?? '').trim().split(/\s+/).filter(Boolean).length > 1,
       });
-    }
-
-    return commits;
-  }
-
-  /**
-   * Parse git log -L output, which uses a different format.
-   * The -L flag does not support --format, so we parse the default output.
-   */
-  private parseLFlagOutput(stdout: string): readonly RawCommit[] {
-    if (!stdout.trim()) {
-      return [];
-    }
-
-    const commits: RawCommit[] = [];
-    // Split on commit lines -- each commit starts with "commit <hash>"
-    const commitBlocks = stdout.split(/(?=^commit [0-9a-f]{40})/m);
-
-    for (const block of commitBlocks) {
-      if (!block.trim()) continue;
-
-      const commitMatch = /^commit ([0-9a-f]{40})/.exec(block);
-      if (!commitMatch) continue;
-
-      const hash = commitMatch[1];
-
-      const authorMatch = /^Author:\s+.*<(.+?)>/m.exec(block);
-      const author = authorMatch ? authorMatch[1] : '';
-
-      const dateMatch = /^Date:\s+(.+)$/m.exec(block);
-      const date = dateMatch ? dateMatch[1].trim() : '';
-
-      // The message starts after the header block (after the first blank line)
-      const headerEndIndex = block.indexOf('\n\n');
-      let subject = '';
-      let body = '';
-      let trailers = '';
-
-      if (headerEndIndex !== -1) {
-        // Everything after the header, but before the diff section
-        const diffStart = block.indexOf('\ndiff --git');
-        const messageEnd = diffStart !== -1 ? diffStart : block.length;
-        const rawMessage = block.slice(headerEndIndex + 2, messageEnd).trim();
-
-        // Undo the 4-space indent git applies to log messages
-        const dedented = rawMessage.split('\n').map(l => l.replace(/^ {4}/, '')).join('\n');
-
-        const msgLines = dedented.split('\n');
-        subject = msgLines[0] ?? '';
-
-        // Find the trailer block at the end
-        const paragraphs = dedented.split(/\n\n+/);
-        if (paragraphs.length > 1) {
-          const lastParagraph = paragraphs[paragraphs.length - 1];
-          const trailerLinePattern = /^[A-Za-z][A-Za-z0-9-]*:\s+/;
-          const lastParaLines = lastParagraph.split('\n');
-          const hasTrailers = lastParaLines.some(l => trailerLinePattern.test(l));
-
-          if (hasTrailers) {
-            trailers = lastParagraph;
-            body = paragraphs.slice(1, -1).join('\n\n');
-          } else {
-            body = paragraphs.slice(1).join('\n\n');
-          }
-        }
-      }
-
-      commits.push({ hash, date, author, subject, body, trailers, filesChanged: [] });
     }
 
     return commits;
@@ -577,7 +839,8 @@ export class GitClient implements IGitClient {
    */
   private async exec(args: readonly string[], maxBuffer: number = DEFAULT_MAX_BUFFER): Promise<string> {
     try {
-      const { stdout } = await execFile('git', args as string[], {
+      const pins = PINNED_SUBCOMMANDS.has(subcommandOf(args) ?? '') ? PINNED_CONFIG : [];
+      const { stdout } = await execFile('git', [...pins, ...args], {
         cwd: this.cwd,
         maxBuffer,
         encoding: 'utf-8',
@@ -587,9 +850,9 @@ export class GitClient implements IGitClient {
       if (error instanceof Error) {
         const execError = error as { stderr?: string; code?: number };
         const stderr = execError.stderr ?? error.message;
-        throw new GitError(`git ${args[0]} failed: ${stderr}`);
+        throw new GitError(`git ${subcommandOf(args)} failed: ${stderr}`);
       }
-      throw new GitError(`git ${args[0]} failed: unknown error`);
+      throw new GitError(`git ${subcommandOf(args)} failed: unknown error`);
     }
   }
 }

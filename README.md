@@ -93,6 +93,14 @@ lore commit <<'EOF'
 EOF
 ```
 
+To retire obsolete atoms without changing any files, pass `--allow-empty`:
+
+```sh
+lore commit --allow-empty --intent "chore(lore): retire obsolete build constraints" --supersedes <id>
+```
+
+Path queries (`context`, `constraints`, `rejected`, `directives`) never show a commit that changes no files, so put new `Constraint`, `Rejected` and `Directive` values on a commit that changes the files they apply to. `lore commit` warns when an empty commit carries them, and under `[validation] strict = true` it refuses the commit.
+
 ### 3. Query decision context
 
 ```sh
@@ -111,6 +119,8 @@ lore why src/services/auth.ts:42
 # Search across all lore
 lore search --text "session" --confidence high
 ```
+
+**Renamed files.** Atoms stay recorded under the path a commit changed, so after `git mv src/app.js src/main.js` a query for `src/main.js` does not show decisions made on `src/app.js`. Add `--follow-renames` to `context`, `constraints`, `rejected`, `directives`, `tested` or `log` to follow the file through its renames (`git log --follow`): `lore context src/main.js --follow-renames`. It takes exactly one file, not a directory or glob (`lore log` likewise takes exactly one path with the flag), and cannot be combined with `--scope`. It follows renames git detects (the file kept at least half of its content); it does **not** follow a file split into several files or code extracted into a new file. Line queries (`lore why`, `lore context file:line`) already follow renames.
 
 ## Commands
 
@@ -131,7 +141,7 @@ lore search --text "session" --confidence high
 | `lore trace <lore-id>` | Trace decision chain via references (Supersedes, Depends-on, Related; `--only supersedes,depends-on` to skip Related) |
 | `lore validate [range]` | Validate commits for Lore protocol compliance (`--from <ref>`, `--last`, `--strict`) |
 | `lore squash <range>` | Merge Lore atoms from a revision range for squash merges |
-| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity, out-of-date commit-msg hook |
+| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity, out-of-date commit-msg hook, active decision atoms whose files are all gone from HEAD (a renamed file counts as gone) |
 
 ### Global Options
 
@@ -159,9 +169,24 @@ Every Lore-enriched commit carries a `Lore-id` and any combination of these trai
 | `Directive` | 0..n | free text | Forward-looking instruction for future maintainers |
 | `Tested` | 0..n | free text | What was verified before committing |
 | `Not-tested` | 0..n | free text | What was explicitly *not* verified (known gaps) |
-| `Supersedes` | 0..n | Lore-id | This atom replaces a previous decision. A supersede carries the decision forward, including dependencies on it |
+| `Supersedes` | 0..n | Lore-id | Retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in this commit only what still holds and is relevant to this change. Atoms that depended on the earlier atom now depend on this one. When several atoms supersede the same one, every command reports the earliest (by author date, then Lore-id) as `superseded_by`. Supersession is resolved against HEAD even with `--since` / `--until`, so `lore search --all --until <date>` can show an atom as superseded by a later commit (the same holds for `--since` and `--max-commits` on `log` and the path queries) |
 | `Depends-on` | 0..n | Lore-id | This atom requires another atom to hold |
 | `Related` | 0..n | Lore-id | Informational link to another atom |
+
+### Changing or retiring a decision
+
+`Supersedes` works on whole atoms. There is no way to retire one clause and keep the rest, so:
+
+1. Find the atom's id: `lore context <path> --json` (it lists only active atoms, the ones you can supersede).
+2. `Supersedes: <id>` retires everything in that atom: every `Constraint`, `Rejected` and `Directive` stops applying.
+3. Restate in the new commit only the clauses that still hold and concern the files this commit touches.
+4. Clauses that still hold for other files go into focused atoms on commits that touch those files. If no such commit is due yet, leave the old atom active until then.
+5. Before retiring an atom, list the atoms that reference it with `lore search --text <id> --json`. `lore doctor` treats their `Depends-on` as moved to your superseding atom and does not warn, so restate what they rely on in your commit or update them. (`lore trace <id>` shows only the atoms the id itself references.)
+6. If the file was renamed or split, restate the clauses that still hold on the new file.
+
+To retire without changing files, use `lore commit --allow-empty --intent "chore(lore): retire ..." --supersedes <id>`. Keep `Constraint`, `Rejected` and `Directive` off that commit: path queries never show a commit that changes no files.
+
+To retire many atoms, keep each commit to 5 or fewer `Supersedes` values; more than 5 values for one trailer gives a `trailer-count` warning.
 
 ## Configuration
 
@@ -182,7 +207,7 @@ intent_max_length = 72
 
 [stale]
 older_than = "6m"      # Age threshold for staleness detection
-drift_threshold = 20   # File-change threshold for staleness detection
+drift_threshold = 20   # Drift threshold for staleness detection (see below)
 
 [output]
 default_format = "text"
@@ -199,7 +224,11 @@ skip_authors = []
 skip_patterns = ["^Merge "]
 ```
 
+**Drift** (`lore stale --drift`, `drift_threshold`) is the number of commits since the atom that touched the file, counting every branch: a side-branch change counts even when a merge kept the other side or a later commit reverted it, and a merge counts when its result differs from each parent (for example a conflict resolution).
+
 The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
+
+The hook validates the message as git will store it: comment lines, the `git commit -v` diff below the scissors line and extra whitespace are cleaned up first, following `core.commentChar` (or `core.commentString`) and `commit.cleanup`, and trailers are read from the body only. So, in the usual flows, the hook reports the same issues `lore validate` reports once the commit exists. The exception is `empty-commit-trailers` (a `Constraint`, `Rejected` or `Directive` on a commit that changes no files): the hook cannot see which files the commit will change, so only `lore commit --allow-empty` and `lore validate` on existing commits report it. Two cases the hook cannot see: a `--cleanup=<mode>` flag on `git commit` itself (set `commit.cleanup` instead), and an exported `GIT_EDITOR=:` while git still writes its template (for example `git commit --amend` without `-v`): git strips the template's comment lines but the hook keeps them. Trailers are still found then, but `message-length` may count those lines.
 
 ## Environment Variables
 

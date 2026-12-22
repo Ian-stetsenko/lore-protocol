@@ -41,5 +41,9 @@ describe.each(instructionFiles.map((path) => [path.slice(skillsDir.length + 1), 
     it('tells agents to put extra trailers such as Co-Authored-By inside trailers', () => {
       expect(content).toContain('Co-Authored-By');
     });
+
+    it('says Supersedes retires the whole earlier atom, not one clause', () => {
+      expect(content).toContain('`Supersedes` retires the whole earlier atom');
+    });
   },
 );

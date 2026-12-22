@@ -149,3 +149,19 @@ describe('lore doctor orphaned atoms (real git)', () => {
     );
   });
 });
+
+describe('lore doctor orphaned atoms under diff.relative = true (real git)', () => {
+  beforeAll(() => {
+    git('config', 'diff.relative', 'true');
+  });
+
+  afterAll(() => {
+    git('config', '--unset', 'diff.relative');
+  });
+
+  it('still compares repo-relative paths when run from a subdirectory', async () => {
+    const check = await runDoctor(join(root, 'src'));
+
+    expect(check?.details).toEqual(EXPECTED_DETAILS);
+  });
+});

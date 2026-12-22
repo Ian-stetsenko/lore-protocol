@@ -91,7 +91,8 @@ export interface IGitClient {
   /**
    * Every file path in the HEAD tree, repo-relative and quoted the way
    * `git log --name-only` quotes them, so the set compares directly with
-   * `RawCommit.filesChanged`. Same result from any subdirectory.
+   * `RawCommit.filesChanged` (which is repo-relative even under a user's
+   * `diff.relative = true`). Same result from any subdirectory.
    */
   listHeadFiles(): Promise<ReadonlySet<string>>;
 }

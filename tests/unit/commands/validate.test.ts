@@ -98,7 +98,7 @@ describe('registerValidateCommand (issue #69 --from; --since removed in 0.8.0)',
 
     expect(h.log).toHaveBeenCalledTimes(1);
     expect(h.log).toHaveBeenCalledWith(['main..HEAD']);
-    expect(h.validate).toHaveBeenCalledWith(commits);
+    expect(h.validate).toHaveBeenCalledWith(commits, { filesKnown: true });
   });
 
   it('validates the same commits as the equivalent positional range', async () => {
@@ -234,6 +234,14 @@ describe('registerValidateCommand exit codes', () => {
     await h.program.parseAsync(['node', 'lore', 'validate', '--last', '1']);
 
     expect(process.exitCode).toBe(2);
+  });
+
+  it('tells the validator the file list is unknown in hook mode', async () => {
+    const h = buildHarness([], [makeResult([])]);
+
+    await h.program.parseAsync(['node', 'lore', 'validate', '--commit-msg-file', 'MSG']);
+
+    expect(h.validate).toHaveBeenCalledWith([expect.anything()], { filesKnown: false });
   });
 
   it('exits 0 in hook mode when clean', async () => {

@@ -199,7 +199,7 @@ export class CommitBuilder {
     // 7. Too many values for one trailer (shared with `lore validate`)
     issues.push(...findTrailerCountIssues((key) => input.trailers?.[key]?.length ?? 0));
 
-    // 8. Decision trailers on a commit that changes no files (`lore commit --allow-empty`)
+    // 8. Decision trailers on a commit that changes no files (shared with `lore validate`)
     if (context.emptyCommit) {
       issues.push(...findEmptyCommitTrailerIssues((key) => input.trailers?.[key]?.length ?? 0));
     }

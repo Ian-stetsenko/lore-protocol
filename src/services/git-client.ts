@@ -41,10 +41,10 @@ const RECORD_SEP = '\x1E';
 
 /**
  * Git log format string using git's %xNN hex escape syntax.
- * Fields: hash, ISO date, author email, subject, body, trailers.
+ * Fields: hash, ISO date, author email, subject, body, trailers, parent hashes.
  * Fields separated by Unit Separator (1F), records by Record Separator (1E).
  */
-const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1E';
+const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1F%P%x1E';
 
 /** `git config --get` exits 1 when the key is not set. */
 const GIT_CONFIG_KEY_NOT_SET_EXIT_CODE = 1;
@@ -720,6 +720,7 @@ export class GitClient implements IGitClient, IGitConfigReader {
         subject: fields[3].trim(),
         body: fields[4].trim(),
         trailers: fields[5].trim(),
+        isMerge: (fields[6] ?? '').trim().split(/\s+/).filter(Boolean).length > 1,
       });
     }
 
@@ -749,6 +750,9 @@ export class GitClient implements IGitClient, IGitConfigReader {
 
       const authorMatch = /^Author:\s+.*<(.+?)>/m.exec(block);
       const author = authorMatch ? authorMatch[1] : '';
+
+      // git prints a "Merge: <p1> <p2>" header line only for merge commits
+      const isMerge = /^Merge:\s/m.test(block);
 
       const dateMatch = /^Date:\s+(.+)$/m.exec(block);
       const date = dateMatch ? dateMatch[1].trim() : '';
@@ -788,7 +792,7 @@ export class GitClient implements IGitClient, IGitConfigReader {
         }
       }
 
-      commits.push({ hash, date, author, subject, body, trailers, filesChanged: [] });
+      commits.push({ hash, date, author, subject, body, trailers, filesChanged: [], isMerge });
     }
 
     return commits;

@@ -96,7 +96,11 @@ export function registerValidateCommand(
       }
 
       // Validate all commits
-      let results: readonly CommitValidationResult[] = await validator.validate(rawCommits);
+      // Hook mode validates a message before the commit exists, so its file
+      // list is unknown and the empty-commit rule cannot apply.
+      let results: readonly CommitValidationResult[] = await validator.validate(rawCommits, {
+        filesKnown: !isHookMode,
+      });
 
       // In strict mode, upgrade each warning issue to an error. Hook mode also
       // honours `[validation] strict`, so the hook agrees with `lore commit`.

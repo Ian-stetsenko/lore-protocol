@@ -51,6 +51,8 @@ function makeCommit(overrides: Partial<RawCommit> = {}): RawCommit {
     subject: overrides.subject ?? 'feat(auth): add login flow',
     body: overrides.body ?? '',
     trailers: overrides.trailers ?? 'Lore-id: a1b2c3d4',
+    filesChanged: overrides.filesChanged ?? ['src/auth.ts'],
+    isMerge: overrides.isMerge ?? false,
   };
 }
 
@@ -617,6 +619,56 @@ describe('Validator', () => {
         (i) => i.rule === 'reference-exists',
       );
       expect(refExistsIssues).toHaveLength(0);
+    });
+  });
+
+  describe('Rule 11: decision trailers on a commit that changes no files', () => {
+    const EMPTY_COMMIT_MESSAGE =
+      'Commit changes no files, so path queries (context, constraints, rejected, directives) never show its Constraint (2), Rejected (1). ' +
+      'Put them on a commit that changes the files they apply to; keep empty commits for Supersedes.';
+
+    const emptyCommitIssues = (results: Awaited<ReturnType<Validator['validate']>>) =>
+      results[0].issues.filter((i) => i.rule === 'empty-commit-trailers');
+
+    beforeEach(() => {
+      mockParser.parse.mockReturnValue(
+        makeTrailers({ Constraint: ['a', 'b'], Rejected: ['x | y'], Supersedes: ['aabbccdd'] }),
+      );
+    });
+
+    it('warns with the shared message when the commit changes no files (files known by default)', async () => {
+      const results = await validator.validate([makeCommit({ filesChanged: [] })]);
+
+      expect(emptyCommitIssues(results)).toEqual([
+        { severity: 'warning', rule: 'empty-commit-trailers', message: EMPTY_COMMIT_MESSAGE },
+      ]);
+      expect(results[0].valid).toBe(true);
+    });
+
+    it('does not warn when the commit changes files', async () => {
+      const results = await validator.validate([makeCommit({ filesChanged: ['src/app.ts'] })], { filesKnown: true });
+
+      expect(emptyCommitIssues(results)).toEqual([]);
+    });
+
+    it('never warns when the file list is not known (hook mode)', async () => {
+      const results = await validator.validate([makeCommit({ filesChanged: [] })], { filesKnown: false });
+
+      expect(emptyCommitIssues(results)).toEqual([]);
+    });
+
+    it('never warns on a merge commit, whose file list is always empty', async () => {
+      const results = await validator.validate([makeCommit({ filesChanged: [], isMerge: true })]);
+
+      expect(emptyCommitIssues(results)).toEqual([]);
+    });
+
+    it('does not warn on an empty commit that only carries Supersedes', async () => {
+      mockParser.parse.mockReturnValue(makeTrailers({ Supersedes: ['aabbccdd'] }));
+
+      const results = await validator.validate([makeCommit({ filesChanged: [] })]);
+
+      expect(emptyCommitIssues(results)).toEqual([]);
     });
   });
 });

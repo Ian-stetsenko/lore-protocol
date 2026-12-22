@@ -43,6 +43,7 @@ interface Harness {
 function buildHarness(
   commits: readonly RawCommit[] = [],
   validationResults: readonly CommitValidationResult[] = [],
+  configStrict = false,
 ): Harness {
   const validate = vi.fn().mockResolvedValue(validationResults);
   const validator = { validate } as unknown as Validator;
@@ -76,6 +77,7 @@ function buildHarness(
     gitClient,
     trailerParser,
     getFormatter: () => formatter,
+    configStrict,
   });
 
   return { program, validate, log, consoleLogSpy, consoleErrorSpy };
@@ -214,6 +216,22 @@ describe('registerValidateCommand exit codes', () => {
     ]);
 
     expect(process.exitCode).toBe(1);
+  });
+
+  it('exits 1 in hook mode under [validation] strict = true when there are only warnings (#112)', async () => {
+    const h = buildHarness([], [makeResult([WARNING])], true);
+
+    await h.program.parseAsync(['node', 'lore', 'validate', '--commit-msg-file', 'MSG']);
+
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('keeps range-mode exit 2 on warnings under [validation] strict = true (only hook mode reads it)', async () => {
+    const h = buildHarness([makeRawCommit('f'.repeat(40))], [makeResult([WARNING])], true);
+
+    await h.program.parseAsync(['node', 'lore', 'validate', '--last', '1']);
+
+    expect(process.exitCode).toBe(2);
   });
 
   it('exits 0 in hook mode when clean', async () => {

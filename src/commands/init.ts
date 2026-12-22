@@ -33,7 +33,6 @@ max_depth = 3
 update_check = true
 
 [hooks]
-enforce = true
 allow_fixup = true
 skip_authors = []
 skip_patterns = ["^Merge "]

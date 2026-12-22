@@ -15,6 +15,11 @@ export const LORE_TRAILER_KEYS: readonly TrailerKey[] = [
   'Related',
 ];
 
+/** Trailers a query can select (`context --only`); Lore-id is on every atom. */
+export const SELECTABLE_TRAILER_KEYS: readonly TrailerKey[] = LORE_TRAILER_KEYS.filter(
+  (key) => key !== 'Lore-id',
+);
+
 export const ARRAY_TRAILER_KEYS: readonly ArrayTrailerKey[] = [
   'Constraint',
   'Rejected',
@@ -47,6 +52,9 @@ export const LORE_ID_PATTERN = /^[0-9a-f]{8}$/;
 export const LORE_ID_LENGTH = 8;
 
 export const REFERENCE_TRAILER_KEYS = ['Supersedes', 'Depends-on', 'Related'] as const;
+
+/** A trailer that references other atoms by Lore-id (a trace relationship). */
+export type ReferenceTrailerKey = (typeof REFERENCE_TRAILER_KEYS)[number];
 
 /** Above this many values for one array trailer, `trailer-count` warns (validate and commit). */
 export const MAX_TRAILER_VALUES = 5;

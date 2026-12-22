@@ -118,7 +118,7 @@ lore search --text "session" --confidence high
 |---------|-------------|
 | `lore init` | Initialize `.lore/` config in repository |
 | `lore commit` | Create a Lore-enriched commit |
-| `lore context [target]` | Full lore summary for a code region |
+| `lore context [target]` | Full lore summary for a code region (`--only <keys>` to pick trailers) |
 | `lore constraints [target]` | Active constraints for a code region |
 | `lore rejected [target]` | Previously rejected alternatives for a code region |
 | `lore directives [target]` | Active forward-looking warnings for a code region |
@@ -128,10 +128,10 @@ lore search --text "session" --confidence high
 | `lore search` | Search across all lore with filters |
 | `lore log` | Lore-enriched git log |
 | `lore stale [target]` | Flag potentially outdated knowledge |
-| `lore trace <lore-id>` | Trace decision chain via references (Supersedes, Depends-on, Related) |
+| `lore trace <lore-id>` | Trace decision chain via references (Supersedes, Depends-on, Related; `--only supersedes,depends-on` to skip Related) |
 | `lore validate [range]` | Validate commits for Lore protocol compliance (`--from <ref>`, `--last`, `--strict`) |
 | `lore squash <range>` | Merge Lore atoms from a revision range for squash merges |
-| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity |
+| `lore doctor [--all]` | Health checks: config validity, ID uniqueness (every ref with `--all`), reference integrity, out-of-date commit-msg hook |
 
 ### Global Options
 
@@ -176,7 +176,7 @@ required = []          # Trailers every commit must include, e.g. ["Constraint",
 custom = []            # Additional trailer keys beyond the standard set
 
 [validation]
-strict = false         # Treat warnings as errors in lore validate
+strict = false         # Make warnings block: lore commit and the commit-msg hook
 max_message_lines = 50
 intent_max_length = 72
 
@@ -192,7 +192,14 @@ max_depth = 3          # Max depth for reference traversal (trace, depends-on ch
 
 [cli]
 update_check = true    # Set to false to disable update notifications
+
+[hooks]
+allow_fixup = true     # Skip fixup!/squash! commits in the commit-msg hook
+skip_authors = []
+skip_patterns = ["^Merge "]
 ```
+
+The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
 
 ## Environment Variables
 
@@ -218,9 +225,21 @@ lore context src/services/auth.ts --json
 
 All commands support both formats. Use `--json` for programmatic consumption.
 
+**Compact** -- the query-result commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `why`, `search`, `log`) take `--compact`. It leaves out `commit`, `author`, `body` and `files_changed` from each JSON result, prints the JSON on one line and adds `"compact": true` to `meta`. Text output shows each atom's intent instead of its body.
+
+```sh
+lore constraints src/services/auth.ts --compact --json
+```
+
 ## For AI Agents
 
-Lore is designed with AI coding agents as first-class consumers. Before modifying code, an agent should query:
+Lore is designed with AI coding agents as first-class consumers. Before modifying code, an agent should query the constraints, rejected approaches and directives in one call:
+
+```sh
+lore context src/services/auth.ts --only constraint,rejected,directive --compact --json
+```
+
+`--only` keeps the listed trailers (comma-separated, any case, `-` or `_`) and drops atoms that carry none of them. Custom trailers such as `Co-Authored-By` are still shown on the atoms that remain. Or query one kind at a time:
 
 ```sh
 # What constraints must I respect?
@@ -267,7 +286,7 @@ Pre-built instruction files ship with the package in `skills/`. Copy one file in
 | **Aider** | See `skills/adapters/aider.md` |
 | **Other** | Paste `skills/adapters/generic.md` into your agent's system prompt |
 
-Each adapter teaches the agent to: query `lore constraints`/`rejected`/`directives` before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
+Each adapter teaches the agent to: query constraints, rejected approaches and directives (`lore context <path> --only constraint,rejected,directive --compact --json`) before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
 
 The paths above assume a global install (`npm install -g lore-protocol`). For a project-local install, use `node_modules/lore-protocol/skills/...` instead.
 

@@ -13,20 +13,19 @@ Before changing any file, query Lore for that file or directory. This prevents y
 ### Commands to Run
 
 ```sh
-# What constraints must I respect?
+# Constraints, rejected approaches and directives in one compact query
+lore context <path> --only constraint,rejected,directive --compact --json
+
+# Or one kind at a time
 lore constraints <path> --json
-
-# What approaches were already tried and rejected?
 lore rejected <path> --json
-
-# What forward-looking instructions exist?
 lore directives <path> --json
 
-# Full context (all of the above plus confidence, test notes, references)
+# Full context (all trailers, bodies and changed files)
 lore context <path> --json
 ```
 
-`<path>` is the file or directory you are about to modify. Use `--json` for structured output.
+`<path>` is the file or directory you are about to modify. Use `--json` for structured output. `--only` keeps the listed trailers (plus any custom trailers such as `Co-Authored-By`) and drops atoms that carry none of them; `--compact` leaves out each atom's commit, author, body and changed files and prints the JSON on one line.
 
 ### How to Interpret Results
 
@@ -44,10 +43,10 @@ lore context <path> --json
 ### Query Workflow
 
 1. Identify the files you will modify.
-2. Run `lore constraints <path> --json` and `lore rejected <path> --json` for each.
+2. Run `lore context <path> --only constraint,rejected,directive --compact --json` for each.
 3. If any constraints apply, verify your planned changes respect them.
 4. If any rejected alternatives match what you were about to do, stop and choose a different approach.
-5. Run `lore directives <path> --json` and follow any instructions found.
+5. Follow any directives found.
 
 ---
 
@@ -161,9 +160,7 @@ lore hooks install                 # validate every commit message with a commit
 
 ```sh
 # Step 1: Query before coding
-lore constraints src/routes/upload.ts --json
-lore rejected src/routes/upload.ts --json
-lore directives src/routes/upload.ts --json
+lore context src/routes/upload.ts --only constraint,rejected,directive --compact --json
 
 # Step 2: Read the results
 # Suppose you find:
@@ -201,6 +198,7 @@ EOF
 
 | Action | Command |
 |--------|---------|
+| Pre-edit query | `lore context <path> --only constraint,rejected,directive --compact --json` |
 | Query constraints | `lore constraints <path> --json` |
 | Query rejected approaches | `lore rejected <path> --json` |
 | Query directives | `lore directives <path> --json` |

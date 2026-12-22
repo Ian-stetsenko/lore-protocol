@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`--compact` on query commands**: `context`, `constraints`, `rejected`, `directives`, `tested` / `coverage`, `why`, `search` and `log` take `--compact`. JSON results leave out `commit`, `author`, `body` and `files_changed` (the keys are absent, not null), the document is printed on one line, and `meta` gains `"compact": true`. Text output prints each atom's intent instead of its body. Output without the flag is unchanged and `lore_version` stays `"1.0"`. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+- **`lore context --only <keys>`**: picks the trailers to show, comma-separated, for example `--only constraint,rejected,directive`. Keys match in any case, with `-` or `_` (`Not-tested`, `not_tested`); duplicates collapse. Atoms that carry none of the selected trailers are dropped, as on the narrow verbs. Custom trailers such as `Co-Authored-By` are still shown on the atoms that remain, as on the narrow verbs, and never select an atom. An unknown key, an empty entry or `lore-id` exits 1 and lists the allowed keys. With `--compact`, one `lore context <path> --only constraint,rejected,directive --compact --json` replaces the three-command agent pre-query at a fraction of the size; the agent skills in `skills/` now recommend it. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+- **`lore trace --only <relationships>`**: follows only the named references, comma-separated from `supersedes`, `depends-on` and `related` (same spelling rules as `context --only`). The other edges are neither listed nor traversed, so `--only supersedes,depends-on` follows the binding lineage without the `Related` fan-out. The default is still all three. Any other key exits 1. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+- **`lore doctor` checks the commit-msg hook**: it warns ``commit-msg hook is out of date; run `lore hooks install` `` when the installed Lore hook differs from the one the current CLI and `[hooks]` config would write, for example a hook installed by an older version. A current hook is ok; no hook, or a hook Lore does not manage, is info. Warnings do not change the exit code.
+
+### Changed
+
+- **Narrow queries list only matching atoms**: `lore constraints`, `rejected`, `directives` and `tested` / `coverage` drop atoms that carry none of the trailers the command shows, in text and JSON. They used to list every atom on the path, most of them with an empty `trailers` object. `meta.total_atoms` counts the matching atoms before supersession and `--limit`, and `--limit N` returns up to N matching atoms. Supersession is still worked out over every atom, so an atom without the trailer still retires the atoms it supersedes. `lore context` is unchanged. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
+
+### Migration notes
+
+- **Narrow queries return fewer results.** `constraints`, `rejected`, `directives` and `tested` no longer list atoms without the trailer, and `meta.total_atoms` counts only the matching atoms. Scripts that used these commands to list every atom on a path should use `lore context` or `lore log` instead.
+
+## [0.9.0] - 2026-12-12
+
+Supersession across files, a much faster `lore stale`, correct message-length counts, and one switch that decides whether warnings block commits. Behaviour changes worth checking before you upgrade are under **Migration notes**.
+
+### Fixed
+
+- **Cross-file supersessions on path and filter queries**: `context`, `constraints`, `rejected`, `directives`, `tested`, `stale <path>`, `search`, `log <path>` and `why` now resolve supersession against every `HEAD` commit that carries `Supersedes:`. They used to look only at their narrowed set of commits, so an atom superseded by a commit that touched other files (or did not match the `search` filters) was still reported as active. `why` reports real `superseded` / `superseded_by` values instead of always `false`. ([#109](https://github.com/Ian-stetsenko/lore-protocol/pull/109), closes [#105](https://github.com/Ian-stetsenko/lore-protocol/issues/105)) — thanks @TommyC81
+- **Message length counted once**: the `message-length` rule in `lore validate` counted the trailer block twice in range mode, and the subject, separators and trailers twice in hook mode (`--commit-msg-file`). A 37-line message could be reported as 52 or 55 lines. Both modes now count the message's real lines. ([#113](https://github.com/Ian-stetsenko/lore-protocol/pull/113), closes [#111](https://github.com/Ian-stetsenko/lore-protocol/issues/111)) — thanks @TommyC81
+- **`lore commit` and the commit-msg hook agree**: with the default config, `lore commit` let length and trailer-count warnings through, printed a Lore-id and ran `git commit`, and then the hook's hardcoded `--strict` rejected the commit. `[validation] strict` is now the one switch: under `strict = true` every warning is an error in `lore commit` (which fails before `git commit` runs) and in the hook; under `strict = false` the hook blocks only on errors. ([#115](https://github.com/Ian-stetsenko/lore-protocol/pull/115), closes [#112](https://github.com/Ian-stetsenko/lore-protocol/issues/112))
+
+### Changed
+
+- **`lore stale` is much faster**: drift counts come from one `git log` pass instead of one `git rev-list` per atom and file. If that pass fails, it falls back to per-file counts. `--low-confidence` and `--older-than` without `--drift` skip the drift scan entirely. On a 649-commit repository, `lore stale <file>` went from 10 s to 0.4 s, and a full `lore stale` that used to take minutes now takes 0.5 s. ([#110](https://github.com/Ian-stetsenko/lore-protocol/pull/110), closes [#106](https://github.com/Ian-stetsenko/lore-protocol/issues/106)) — thanks @TommyC81
+- **`--max-commits` help** no longer warns that supersession may be incomplete. ([#109](https://github.com/Ian-stetsenko/lore-protocol/pull/109))
+
+### Removed
+
+- **`[hooks] enforce`**: its only effect was adding `--strict` to the hook. Configs that still set it load fine, and the key is ignored. `lore init` no longer writes it. ([#115](https://github.com/Ian-stetsenko/lore-protocol/pull/115))
+
+### Migration notes
+
+- **Rerun `lore hooks install`.** Hooks installed by earlier versions still pass `--strict`, which makes every warning block. The new hook passes no flag; `lore validate --commit-msg-file` reads `[validation] strict` itself.
+- **If you used `enforce = true` to make warnings block commits**, set `[validation] strict = true`. That now also makes `lore commit` reject `intent-length`, `message-length` and `trailer-count` before committing.
+- **Path and filter queries can return fewer atoms**: atoms superseded by commits on other files no longer appear as active. Pass `--all` to include them.
+
 ## [0.8.2] - 2026-11-30
 
 Bug fixes for commit-message hooks, `lore commit` warnings and `--since` / `--until` dates. Behaviour changes worth checking before you upgrade are under **Migration notes**.

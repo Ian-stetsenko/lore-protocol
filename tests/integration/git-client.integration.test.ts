@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { GitClient } from '../../src/services/git-client.js';
+import { driftQueryKey } from '../../src/interfaces/git-client.js';
 
 /**
  * Runs the real git binary against a throwaway repository in the OS temp
@@ -246,5 +247,94 @@ describe('GitClient.commit hash', () => {
 
     expect(result.hash).toBe(shortHead());
     expect(result.hash).not.toBe(before);
+  });
+});
+
+describe('GitClient.countCommitsSinceBatch', () => {
+  it('matches countCommitsSince from both repo root and a subdirectory, supports short hashes, and omits unknown hashes', async () => {
+    const fromRoot = new GitClient(root);
+    const fromSubdir = new GitClient(join(root, 'project', 'src'));
+    const shortAtom = hashes.atom.slice(0, 8);
+
+    const queries = [
+      { path: 'project/src/file.ts', sinceCommitHash: hashes.atom },
+      { path: 'project/src/other.ts', sinceCommitHash: hashes.atom },
+      { path: 'project/src/file.ts', sinceCommitHash: shortAtom },
+      { path: 'project/src/file.ts', sinceCommitHash: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' },
+    ];
+
+    const rootCounts = await fromRoot.countCommitsSinceBatch(queries);
+    const subdirCounts = await fromSubdir.countCommitsSinceBatch(queries);
+
+    expect(rootCounts.get(driftQueryKey(hashes.atom, 'project/src/file.ts'))).toBe(1);
+    expect(rootCounts.get(driftQueryKey(hashes.atom, 'project/src/other.ts'))).toBe(1);
+    expect(rootCounts.get(driftQueryKey(shortAtom, 'project/src/file.ts'))).toBe(1);
+    expect(rootCounts.has(driftQueryKey('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'project/src/file.ts'))).toBe(false);
+    expect(subdirCounts).toEqual(rootCounts);
+  });
+
+  it('returns an empty map for empty queries without spawning git', async () => {
+    const client = new GitClient(root);
+    const counts = await client.countCommitsSinceBatch([]);
+    expect(counts.size).toBe(0);
+  });
+});
+
+describe('GitClient.countCommitsSinceBatch on merged history', () => {
+  let mergeRoot: string;
+  const ids: Record<string, string> = {};
+
+  function mgit(...args: string[]): string {
+    return execFileSync('git', args, { cwd: mergeRoot, env, encoding: 'utf-8' });
+  }
+
+  function mcommit(file: string, content: string, message: string): string {
+    writeFileSync(join(mergeRoot, file), content);
+    mgit('add', '-A');
+    mgit('commit', '-q', '-m', message);
+    return mgit('rev-parse', 'HEAD').trim();
+  }
+
+  beforeAll(() => {
+    mergeRoot = mkdtempSync(join(tmpdir(), 'lore-git-merge-'));
+    mgit('init', '-q', '-b', 'main');
+    ids.base = mcommit('shared.ts', 'base\n', 'chore: base');
+    mcommit('other.ts', 'x\n', 'chore: unrelated');
+
+    mgit('checkout', '-q', '-b', 'side');
+    ids.side1 = mcommit('shared.ts', 'side\n', 'feat: side change');
+    ids.side2 = mcommit('side-only.ts', 's\n', 'feat: side-only file');
+
+    mgit('checkout', '-q', 'main');
+    ids.main1 = mcommit('shared.ts', 'main\n', 'feat: main change');
+    // Conflicting merge, resolved by hand: the resolution touches shared.ts
+    try {
+      mgit('merge', '-q', '--no-edit', 'side');
+    } catch {
+      writeFileSync(join(mergeRoot, 'shared.ts'), 'resolved\n');
+      mgit('add', '-A');
+      mgit('commit', '-q', '--no-edit');
+    }
+    ids.after = mcommit('shared.ts', 'after\n', 'feat: after merge');
+  });
+
+  afterAll(() => {
+    rmSync(mergeRoot, { recursive: true, force: true });
+  });
+
+  it('matches countCommitsSince for every (commit, path) pair across both branches', async () => {
+    const client = new GitClient(mergeRoot);
+    const paths = ['shared.ts', 'other.ts', 'side-only.ts'];
+    const queries = Object.values(ids).flatMap((sinceCommitHash) =>
+      paths.map((path) => ({ path, sinceCommitHash })),
+    );
+
+    const batch = await client.countCommitsSinceBatch(queries);
+
+    for (const query of queries) {
+      const expected = await client.countCommitsSince(query.path, query.sinceCommitHash);
+      expect({ ...query, count: batch.get(driftQueryKey(query.sinceCommitHash, query.path)) })
+        .toEqual({ ...query, count: expected });
+    }
   });
 });

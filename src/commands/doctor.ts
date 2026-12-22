@@ -2,10 +2,13 @@ import type { Command } from 'commander';
 import type { AtomRepository } from '../services/atom-repository.js';
 import type { SupersessionResolver } from '../services/supersession-resolver.js';
 import type { IConfigLoader } from '../interfaces/config-loader.js';
+import type { IGitClient } from '../interfaces/git-client.js';
+import type { HookStatus, IHookInstaller } from '../interfaces/hook-installer.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
 import type { FormattableDoctorResult, DoctorCheck } from '../types/output.js';
 import type { LoreAtom, LoreId, SupersessionStatus } from '../types/domain.js';
 import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
+import { GitError } from '../util/errors.js';
 
 /** Atom scan limit for health checks, bounding runtime on large repos. */
 const DOCTOR_SCAN_LIMIT = 10_000;
@@ -17,6 +20,7 @@ const DOCTOR_SCAN_LIMIT = 10_000;
  * 2. Lore-id uniqueness
  * 3. All references resolve
  * 4. No superseded dependencies
+ * 5. commit-msg hook matches what `lore hooks install` would write
  */
 export function registerDoctorCommand(
   program: Command,
@@ -25,6 +29,8 @@ export function registerDoctorCommand(
     configLoader: IConfigLoader;
     getFormatter: () => IOutputFormatter;
     supersessionResolver: SupersessionResolver;
+    hookInstaller: IHookInstaller;
+    gitClient: IGitClient;
   },
 ): void {
   program
@@ -32,7 +38,14 @@ export function registerDoctorCommand(
     .description('Health check: broken refs, config issues')
     .option('--all', 'Check Lore-id uniqueness across all refs, not just the current branch')
     .action(async (options: { all?: boolean }) => {
-      const { atomRepository, configLoader, getFormatter, supersessionResolver } = deps;
+      const {
+        atomRepository,
+        configLoader,
+        getFormatter,
+        supersessionResolver,
+        hookInstaller,
+        gitClient,
+      } = deps;
 
       const checks: DoctorCheck[] = [];
 
@@ -71,6 +84,9 @@ export function registerDoctorCommand(
 
       // Check 4: Superseded dependencies (transferred dependencies stay silent)
       checks.push(checkSupersededDependencies(allAtoms, supersessionResolver));
+
+      // Check 5: commit-msg hook is current
+      checks.push(await checkCommitMsgHook(hookInstaller, gitClient));
 
       // Compute summary
       let errors = 0;
@@ -132,6 +148,38 @@ async function checkConfig(configLoader: IConfigLoader): Promise<DoctorCheck> {
       details: [],
     };
   }
+}
+
+const HOOK_CHECK_NAME = 'Commit-msg hook';
+
+/** Doctor status and message for each installed-hook state. */
+const HOOK_STATUS_CHECKS: Readonly<Record<HookStatus, Pick<DoctorCheck, 'status' | 'message'>>> = {
+  current: { status: 'ok', message: 'commit-msg hook is up to date' },
+  stale: { status: 'warning', message: 'commit-msg hook is out of date; run `lore hooks install`' },
+  absent: { status: 'info', message: 'No commit-msg hook installed; run `lore hooks install` to validate every commit' },
+  foreign: { status: 'info', message: 'commit-msg hook is not managed by Lore' },
+};
+
+async function checkCommitMsgHook(
+  hookInstaller: IHookInstaller,
+  gitClient: IGitClient,
+): Promise<DoctorCheck> {
+  let repoRoot: string;
+  try {
+    repoRoot = await gitClient.getRepoRoot();
+  } catch (error) {
+    if (!(error instanceof GitError)) {
+      throw error;
+    }
+    return {
+      name: HOOK_CHECK_NAME,
+      status: 'info',
+      message: 'hook check skipped: repository root unavailable',
+      details: [],
+    };
+  }
+  const hookStatus = await hookInstaller.inspect(repoRoot);
+  return { name: HOOK_CHECK_NAME, ...HOOK_STATUS_CHECKS[hookStatus], details: [] };
 }
 
 function checkLoreIdUniqueness(

@@ -31,8 +31,10 @@ interface ValidateCommandOptions {
  * - Range modes (positional range, `--from`, `--last`, default): 1 on errors,
  *   2 on warnings only, 0 when clean.
  * - Hook mode (`--commit-msg-file`): 1 on errors, 0 otherwise. Warnings are
- *   advisory so they never block a commit; pass `--strict` to upgrade them
- *   to errors (which `[hooks] enforce = true` does).
+ *   advisory so they never block a commit, unless `--strict` is passed or
+ *   `[validation] strict = true` is configured. Reading the config here keeps
+ *   the hook in step with `lore commit`, which blocks on warnings under the
+ *   same switch (#112).
  */
 export function registerValidateCommand(
   program: Command,
@@ -41,6 +43,8 @@ export function registerValidateCommand(
     gitClient: IGitClient;
     trailerParser: TrailerParser;
     getFormatter: () => IOutputFormatter;
+    /** `[validation] strict`: in hook mode, acts as if `--strict` were passed. */
+    configStrict: boolean;
   },
 ): void {
   program
@@ -61,14 +65,20 @@ export function registerValidateCommand(
         // Hook mode: validate a commit message file before the commit exists
         const content = await readFile(commitMsgFile, 'utf-8');
         const trailerBlock = trailerParser.extractTrailerBlock(content);
-        const lines = content.split('\n');
+        const normalized = content.replace(/\r+(?=\n|$)/g, '').trimEnd();
+        const lines = normalized.split('\n');
+        // Mirror GitClient's %s / %b split: line 0 is the subject, lines after
+        // the separator blank line form the body (keeping any trailing trailer
+        // block so Validator counts the message's real lines once).
+        const rest = lines.slice(1);
+        const bodyLines = rest[0] === '' ? rest.slice(1) : rest;
         rawCommits = [{
           hash: '(pending)',
           date: new Date().toISOString(),
           author: '',
           // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not counted
           subject: (lines[0] ?? '').trim(),
-          body: content,
+          body: bodyLines.join('\n'),
           trailers: trailerBlock,
           filesChanged: [],
         }];
@@ -100,8 +110,9 @@ export function registerValidateCommand(
       // Validate all commits
       let results: readonly CommitValidationResult[] = await validator.validate(rawCommits);
 
-      // In strict mode, upgrade each warning issue to an error
-      if (options.strict) {
+      // In strict mode, upgrade each warning issue to an error. Hook mode also
+      // honours `[validation] strict`, so the hook agrees with `lore commit`.
+      if (options.strict || (isHookMode && deps.configStrict)) {
         results = results.map((result): CommitValidationResult => {
           const upgradedIssues: readonly ValidationIssue[] = result.issues.map(
             (issue): ValidationIssue =>

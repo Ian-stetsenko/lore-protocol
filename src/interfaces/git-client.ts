@@ -25,6 +25,15 @@ export interface CommitOptions {
   readonly noEdit?: boolean;
 }
 
+export interface DriftQuery {
+  readonly path: string;
+  readonly sinceCommitHash: string;
+}
+
+export function driftQueryKey(sinceCommitHash: string, path: string): string {
+  return `${sinceCommitHash}\0${path}`;
+}
+
 export interface LogOptions {
   /**
    * Pre-filter at the git level to commits that carry a Lore-id trailer line.
@@ -47,6 +56,19 @@ export interface LogOptions {
    * authoritative).
    */
   readonly scope?: string;
+  /**
+   * Pre-filter at the git level to commits carrying a `Supersedes:` trailer line;
+   * `--all-match` ANDs it with `loreOnly` or `scope` when either is also set.
+   * Used to build the HEAD supersession graph without scanning non-superseding
+   * commits.
+   */
+  readonly supersedesOnly?: boolean;
+  /**
+   * Skip the bulk `--name-only` pass when the caller does not need `filesChanged`
+   * (e.g., supersession edge collection). Leaves `filesChanged` empty and avoids
+   * a second git process spawn.
+   */
+  readonly skipFilesChanged?: boolean;
 }
 
 export interface IGitClient {
@@ -58,6 +80,12 @@ export interface IGitClient {
   isInsideRepo(): Promise<boolean>;
   getFilesChanged(commitHash: string): Promise<readonly string[]>;
   countCommitsSince(path: string, sinceCommitHash: string): Promise<number>;
+  /**
+   * Batch variant of `countCommitsSince` for staleness drift checks.
+   * Returns a map keyed by `driftQueryKey(sinceCommitHash, path)` -> commit count,
+   * omitting entries whose commit is not reachable from HEAD.
+   */
+  countCommitsSinceBatch?(queries: readonly DriftQuery[]): Promise<ReadonlyMap<string, number>>;
   resolveRef(ref: string): Promise<string>;
   getHeadMessage(): Promise<string>;
 }

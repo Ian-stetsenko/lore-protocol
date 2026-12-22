@@ -181,3 +181,83 @@ describe('trace command --max-depth', () => {
     );
   });
 });
+
+describe('trace command --only', () => {
+  // root -Supersedes-> sup -Depends-on-> dep; root -Related-> rel -Supersedes-> relSup
+  function withReferences(
+    loreId: LoreId,
+    references: Partial<Record<'Supersedes' | 'Depends-on' | 'Related', LoreId[]>>,
+  ): LoreAtom {
+    const atom = makeAtom(loreId);
+    return { ...atom, trailers: { ...atom.trailers, ...references } };
+  }
+
+  const root = withReferences('aaaaaaaa', { Supersedes: ['bbbbbbbb'], Related: ['dddddddd'] });
+  const graph = [
+    root,
+    withReferences('bbbbbbbb', { 'Depends-on': ['cccccccc'] }),
+    withReferences('cccccccc', {}),
+    withReferences('dddddddd', { Supersedes: ['eeeeeeee'] }),
+    withReferences('eeeeeeee', {}),
+  ];
+
+  function graphRepo(): AtomRepository {
+    const index = new Map<LoreId, LoreAtom>(graph.map((atom) => [atom.loreId, atom]));
+    return {
+      findByLoreId: vi.fn(async () => root),
+      getLoreIdIndex: vi.fn(async () => index),
+    } as unknown as AtomRepository;
+  }
+
+  async function traceEdges(...argv: string[]): Promise<string[]> {
+    const formatTraceResult = vi.fn((_result: FormattableTraceResult) => 'trace output');
+    const formatter = { formatTraceResult } as unknown as IOutputFormatter;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const program = new Command();
+      registerTraceCommand(program, { atomRepository: graphRepo(), getFormatter: () => formatter });
+      await program.parseAsync(['node', 'lore', 'trace', 'aaaaaaaa', ...argv]);
+    } finally {
+      log.mockRestore();
+    }
+    const [result] = formatTraceResult.mock.calls[0];
+    return result.edges.map((edge) => `${edge.from}-${edge.relationship}->${edge.to}`);
+  }
+
+  it('should follow all three relationships by default', async () => {
+    expect(await traceEdges()).toEqual([
+      'aaaaaaaa-Supersedes->bbbbbbbb',
+      'aaaaaaaa-Related->dddddddd',
+      'bbbbbbbb-Depends-on->cccccccc',
+      'dddddddd-Supersedes->eeeeeeee',
+    ]);
+  });
+
+  it('should neither list nor traverse Related with --only supersedes', async () => {
+    expect(await traceEdges('--only', 'supersedes')).toEqual(['aaaaaaaa-Supersedes->bbbbbbbb']);
+  });
+
+  it('should follow the binding lineage with --only supersedes,depends-on', async () => {
+    expect(await traceEdges('--only', 'supersedes,depends-on')).toEqual([
+      'aaaaaaaa-Supersedes->bbbbbbbb',
+      'bbbbbbbb-Depends-on->cccccccc',
+    ]);
+  });
+
+  it('should keep the canonical edge order whatever order --only lists', async () => {
+    expect(await traceEdges('--only', 'Related,SUPERSEDES')).toEqual([
+      'aaaaaaaa-Supersedes->bbbbbbbb',
+      'aaaaaaaa-Related->dddddddd',
+      'dddddddd-Supersedes->eeeeeeee',
+    ]);
+  });
+
+  it.each(['constraint', 'lore-id', '', 'supersedes,bogus'])(
+    'should reject --only %j',
+    async (value) => {
+      await expect(traceEdges('--only', value)).rejects.toThrow(
+        'Expected trailer keys from supersedes, depends-on, related',
+      );
+    },
+  );
+});

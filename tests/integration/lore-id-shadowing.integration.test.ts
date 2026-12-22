@@ -11,6 +11,9 @@ import { registerTraceCommand } from '../../src/commands/trace.js';
 import { registerDoctorCommand } from '../../src/commands/doctor.js';
 import { SupersessionResolver } from '../../src/services/supersession-resolver.js';
 import { JsonFormatter } from '../../src/formatters/json-formatter.js';
+import { HookInstaller } from '../../src/services/hook-installer.js';
+import { HookScriptGenerator } from '../../src/services/hook-script-generator.js';
+import { DEFAULT_CONFIG } from '../../src/types/config.js';
 
 /**
  * Real-git reproduction of issue #57 (Lore-id poisoning).
@@ -195,6 +198,8 @@ describe('lore doctor with a poisoned Lore-id (issue #57)', () => {
         },
         getFormatter: () => new JsonFormatter(),
         supersessionResolver: new SupersessionResolver(),
+        hookInstaller: new HookInstaller(new HookScriptGenerator(), DEFAULT_CONFIG.hooks),
+        gitClient: new GitClient(root),
       });
       await program.parseAsync(['node', 'lore', 'doctor']);
     } finally {
@@ -224,6 +229,8 @@ describe('lore doctor with a poisoned Lore-id (issue #57)', () => {
         },
         getFormatter: () => new JsonFormatter(),
         supersessionResolver: new SupersessionResolver(),
+        hookInstaller: new HookInstaller(new HookScriptGenerator(), DEFAULT_CONFIG.hooks),
+        gitClient: new GitClient(root),
       });
       await program.parseAsync(['node', 'lore', 'doctor', '--all']);
     } finally {

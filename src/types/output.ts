@@ -1,10 +1,17 @@
 import type { LoreAtom, SupersessionStatus, TrailerKey } from './domain.js';
 import type { QueryResult } from './query.js';
 
+/**
+ * How much of each atom a query result shows. `compact` drops the commit hash,
+ * author, body and changed files, keeping the intent and trailers.
+ */
+export type OutputDetail = 'full' | 'compact';
+
 export interface FormattableQueryResult {
   readonly result: QueryResult;
   readonly supersessionMap: ReadonlyMap<string, SupersessionStatus>;
   readonly visibleTrailers: readonly TrailerKey[] | 'all';
+  readonly detail: OutputDetail;
 }
 
 export interface FormattableValidationResult {
@@ -30,7 +37,7 @@ export interface FormattableStalenessResult {
   readonly atoms: readonly StaleAtomReport[];
 }
 
-import type { StaleSignal } from '../util/constants.js';
+import type { ReferenceTrailerKey, StaleSignal } from '../util/constants.js';
 
 export interface StaleReason {
   readonly signal: StaleSignal;
@@ -50,7 +57,7 @@ export interface FormattableTraceResult {
 export interface TraceEdge {
   readonly from: string;
   readonly to: string;
-  readonly relationship: 'Related' | 'Supersedes' | 'Depends-on';
+  readonly relationship: ReferenceTrailerKey;
   readonly targetAtom: LoreAtom | null;
 }
 

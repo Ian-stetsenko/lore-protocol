@@ -4,7 +4,9 @@ import {
   parseFilePath,
   parseNonNegativeInt,
   parsePositiveInt,
+  trailerKeyListParser,
 } from '../../../../src/commands/helpers/option-parsers.js';
+import { REFERENCE_TRAILER_KEYS, SELECTABLE_TRAILER_KEYS } from '../../../../src/util/constants.js';
 
 describe('parsePositiveInt', () => {
   it.each([
@@ -56,5 +58,60 @@ describe('parseFilePath', () => {
 
   it('should reject an empty value', () => {
     expect(() => parseFilePath('')).toThrow('Expected a file path, got an empty value');
+  });
+});
+
+describe('trailerKeyListParser', () => {
+  const parseTrailerKeys = trailerKeyListParser(SELECTABLE_TRAILER_KEYS);
+
+  it.each([
+    ['constraint,rejected,directive', ['Constraint', 'Rejected', 'Directive']],
+    ['Constraint', ['Constraint']],
+    ['CONSTRAINT', ['Constraint']],
+    ['not-tested', ['Not-tested']],
+    ['not_tested', ['Not-tested']],
+    ['Not-Tested', ['Not-tested']],
+    ['scope_risk', ['Scope-risk']],
+    [' constraint , rejected ', ['Constraint', 'Rejected']],
+  ])('should parse "%s"', (value, expected) => {
+    expect(parseTrailerKeys(value)).toEqual(expected);
+  });
+
+  it('should collapse duplicates in any spelling', () => {
+    expect(parseTrailerKeys('constraint,Constraint,CONSTRAINT,rejected')).toEqual([
+      'Constraint',
+      'Rejected',
+    ]);
+  });
+
+  it.each([
+    ['', ''],
+    ['constraint,', ''],
+    ['foo', 'foo'],
+    ['constraint,bogus', 'bogus'],
+    ['lore-id', 'lore-id'],
+    ['Lore-id', 'Lore-id'],
+  ])('should reject "%s" naming the entry and the allowed keys', (value, entry) => {
+    expect(() => parseTrailerKeys(value)).toThrow(
+      `Expected trailer keys from constraint, rejected, confidence, scope-risk, reversibility, directive, tested, not-tested, supersedes, depends-on, related, got "${entry}"`,
+    );
+  });
+});
+
+describe('trailerKeyListParser restricted to reference trailers', () => {
+  const parseRelationships = trailerKeyListParser(REFERENCE_TRAILER_KEYS);
+
+  it('should accept the three relationships in any spelling', () => {
+    expect(parseRelationships('supersedes,Depends_On,RELATED')).toEqual([
+      'Supersedes',
+      'Depends-on',
+      'Related',
+    ]);
+  });
+
+  it.each(['constraint', 'directive'])('should reject the non-reference key "%s"', (value) => {
+    expect(() => parseRelationships(value)).toThrow(
+      `Expected trailer keys from supersedes, depends-on, related, got "${value}"`,
+    );
   });
 });

@@ -22,7 +22,7 @@ export class TextFormatter implements IOutputFormatter {
   }
 
   formatQueryResult(data: FormattableQueryResult): string {
-    const { result, supersessionMap, visibleTrailers } = data;
+    const { result, supersessionMap, visibleTrailers, detail } = data;
     const lines: string[] = [];
 
     if (result.atoms.length === 0) {
@@ -41,8 +41,9 @@ export class TextFormatter implements IOutputFormatter {
         lines.push(this.c.dim(`  (superseded by ${supersession.supersededBy})`));
       }
 
-      if (atom.body) {
-        lines.push(`  ${this.c.dim(atom.body)}`);
+      const summary = detail === 'compact' ? atom.intent : atom.body;
+      if (summary) {
+        lines.push(`  ${this.c.dim(summary)}`);
       }
 
       const trailerLines = this.formatTrailers(atom, visibleTrailers);

@@ -117,9 +117,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `PathResolver`, `AtomRepository`, `path-query.ts`, command files, formatters.
 
 #### `src/types/output.ts`
-- **Contains**: `FormattableQueryResult`, `FormattableValidationResult`, `FormattableStalenessResult`, `FormattableTraceResult`, `FormattableDoctorResult`, plus supporting types (`CommitValidationResult`, `ValidationIssue`, `StaleReason`, `StaleAtomReport`, `TraceEdge`, `DoctorCheck`).
+- **Contains**: `OutputDetail` (`'full' | 'compact'`), `FormattableQueryResult` (carries `detail`), `FormattableValidationResult`, `FormattableStalenessResult`, `FormattableTraceResult`, `FormattableDoctorResult`, plus supporting types (`CommitValidationResult`, `ValidationIssue`, `StaleReason`, `StaleAtomReport`, `TraceEdge`, `DoctorCheck`).
 - **Single Responsibility**: Defines the "view model" types that bridge services and formatters. Each formattable type bundles the data a formatter needs.
-- **Dependencies**: `domain.ts`, `query.ts`.
+- **Dependencies**: `domain.ts`, `query.ts`, `constants.ts` (type imports only: `StaleSignal`, `ReferenceTrailerKey`).
 - **Dependents**: `IOutputFormatter`, `TextFormatter`, `JsonFormatter`, `Validator`, `StalenessDetector`, commands.
 
 ### Interfaces Layer
@@ -175,10 +175,17 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+
+#### `src/util/trailer-presence.ts`
+- **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
+- **Single Responsibility**: Says whether an atom carries a trailer: an array trailer with at least one value, an enum trailer that is not null, or a non-empty Lore-id. Any other key is never present. Custom trailers are never consulted.
+- **Pattern**: GRASP Pure Fabrication (`LoreAtom` is plain data).
+- **Dependencies**: `constants.ts`, `domain.ts` (type imports only).
+- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer).
 
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
@@ -216,7 +223,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Central query engine. Retrieves `LoreAtom` objects from git history by target path, Lore-id, revision range, scope, or globally. Handles follow-link BFS traversal. Lore-id lookups prefer HEAD-reachable matches and consult other refs only on a miss.
 - **Dependencies**: `IGitClient`, `TrailerParser`, `domain.ts`, `query.ts`, `constants.ts`, `errors.ts`, `numeric-date.ts`.
 - **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `trace`, `squash`, `doctor`), `Validator`, `main.ts`.
-- **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`.
+- **Key methods**: `findByTarget()`, `findByLoreId()`, `findByRange()`, `findAll()`, `findByScope()`, `resolveFollowLinks()`, `findSupersedingAtoms()`.
 - **Date bounds (`assertDateBounds`)**: `findAll()`, `findByTarget()` and `findByScope()` first check `since` / `until`, because git log's `--since` silently ignores a ref. A value shaped like a date skips the lookup, even when a branch or tag has that name: a year-first date that git reads as exactly that day (`isNumericCalendarDate` in `util/numeric-date.ts`: `-`, `/` or `.` separators, a real day in a 1970-2099 year, optional valid `T` time; so CalVer `2024.1.0`, `2026.01.31-rc1`, `2026-02-31` and year-last `01/01/2024` still get the lookup), digit-only (a year, Unix timestamp or `20260131`, which would otherwise match an abbreviated commit hash), containing whitespace (`"2 weeks ago"`), or starting with `-`. Anything else is resolved with `resolveRef("<v>^{commit}")`. A hit throws `LoreError` (exit 1) with a "takes a date" hint; a `GitError` means the value is passed to git as a date.
 - **Directive**: Every new query method that accepts `since` / `until` must call `assertDateBounds()` before building git log arguments.
 
@@ -224,7 +231,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `SupersessionResolver` class.
 - **Single Responsibility**: Computes which Lore atoms are superseded (replaced by newer atoms) and resolves transitive supersession chains.
 - **Dependencies**: `domain.ts`, `constants.ts`.
-- **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `stale`), `main.ts`.
+- **Dependents**: Commands (`context`, `constraints`, `rejected`, `directives`, `tested`, `search`, `log`, `stale`, `why`), `main.ts`.
 - **Key methods**: `resolve()`, `filterActive()`.
 
 #### `src/services/staleness-detector.ts`
@@ -322,21 +329,21 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/search-filter.ts`
 - **Contains**: `SearchFilter` class.
 - **Single Responsibility**: Filtering and text matching logic for the `lore search` command. Extracted from `search.ts` per GRASP Controller (commands coordinate, not compute).
-- **Dependencies**: `LoreAtom`, `SearchOptions`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`.
+- **Dependencies**: `LoreAtom`, `SearchOptions`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, `trailer-presence.ts` (`atomHasTrailer` delegates to `hasTrailer`).
 - **Dependents**: `search.ts`, `main.ts`.
 
 ### Formatters Layer
 
 #### `src/formatters/text-formatter.ts`
 - **Contains**: `TextFormatter` class.
-- **Single Responsibility**: Human-readable terminal output with chalk coloring. Formats all result types (queries, validation, staleness, traces, doctor results, success, errors).
+- **Single Responsibility**: Human-readable terminal output with chalk coloring. Formats all result types (queries, validation, staleness, traces, doctor results, success, errors). A query result with `detail: 'compact'` prints each atom's intent where it would print the body.
 - **Dependencies**: `IOutputFormatter`, `output.ts`, `domain.ts`, `chalk`.
 - **Dependents**: `main.ts`.
 - **Key methods**: All `IOutputFormatter` methods.
 
 #### `src/formatters/json-formatter.ts`
 - **Contains**: `JsonFormatter` class.
-- **Single Responsibility**: Machine-readable JSON output. Converts all result types to `lore_version: "1.0"` prefixed JSON with snake_case keys.
+- **Single Responsibility**: Machine-readable JSON output. Converts all result types to `lore_version: "1.0"` prefixed JSON with snake_case keys. For a query result with `detail: 'compact'` it builds the full record, removes the fields in `COMPACT_OMITTED_FIELDS` (`commit`, `author`, `body`, `files_changed`), adds `meta.compact: true` and prints without indentation; `detail: 'full'` output is unchanged.
 - **Dependencies**: `IOutputFormatter`, `output.ts`, `domain.ts`.
 - **Dependents**: `main.ts`.
 - **Key methods**: All `IOutputFormatter` methods.
@@ -345,15 +352,21 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/helpers/path-query.ts`
 - **Contains**: `PathQueryDeps` interface, `PathQueryCommandOptions` interface, `executePathQuery()` function, `addPathQueryOptions()` function.
-- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `errors.ts`, types.
+- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `output-detail.ts`, `errors.ts`, `trailer-presence.ts`, types.
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
 
+#### `src/commands/helpers/output-detail.ts`
+- **Contains**: `createCompactOption()` (a Commander `Option` for `--compact`), `toOutputDetail(compact)`.
+- **Single Responsibility**: One definition of the `--compact` flag and its mapping to `OutputDetail`, shared by every query-result command.
+- **Dependencies**: `commander`, `output.ts`.
+- **Dependents**: `path-query.ts`, `search.ts`, `log.ts`, `why.ts`.
+
 #### `src/commands/helpers/option-parsers.ts`
-- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers.
+- **Contains**: `parsePositiveInt()`, `parseNonNegativeInt()`, `parseDurationOption()`, `parseFilePath()` Commander option coercers, and the `trailerKeyListParser(allowed)` factory that builds a coercer for a comma-separated trailer-key list (case-insensitive, `-` or `_`, deduplicated; an empty or unknown entry throws `Expected trailer keys from <allowed>, got "<entry>"`).
 - **Single Responsibility**: Strict validation of CLI option values. The integer parsers accept digits only (one shared pattern; no sign, decimal point or trailing characters); `parseDurationOption` accepts `^\d+(d|w|m|y)$` and returns the string unchanged; `parseFilePath` rejects an empty value and returns any other path unchanged. Each throws a plain `Error` (e.g. `Expected a non-negative integer, got "x"`, `Expected a duration like 30d, 2w, 6m or 1y, got "x"`) that propagates out of `parseAsync` to `main.ts`'s JSON-aware handler (exit 1).
-- **Dependencies**: `duration.ts`.
-- **Dependents**: `path-query.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
+- **Dependencies**: `duration.ts`, `domain.ts` (types).
+- **Dependents**: `path-query.ts`, `context.ts`, `log.ts`, `search.ts`, `trace.ts`, `stale.ts`, `validate.ts`.
 - **Directive**: New Commander coercers belong here, and must throw rather than return a sentinel such as `NaN`.
 
 #### `src/commands/init.ts`
@@ -363,43 +376,43 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/context.ts`
 - **Contains**: `registerContextCommand()` function.
-- **Single Responsibility**: Full lore summary showing ALL trailer types. Delegates to `executePathQuery()` with `visibleTrailers: 'all'`.
-- **Dependencies**: `path-query.ts`.
+- **Single Responsibility**: Full lore summary showing ALL trailer types. Delegates to `executePathQuery()` with `visibleTrailers: 'all'`, or with the keys parsed from `--only <keys>` (`trailerKeyListParser(SELECTABLE_TRAILER_KEYS)`), which also drops atoms carrying none of them. Custom trailers are always serialized, as on the narrow verbs, and never select an atom.
+- **Dependencies**: `path-query.ts`, `option-parsers.ts`, `constants.ts`.
 
 #### `src/commands/constraints.ts`
 - **Contains**: `registerConstraintsCommand()` function.
-- **Single Responsibility**: Shows only `Constraint` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Constraint']`.
+- **Single Responsibility**: Shows only `Constraint` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Constraint']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/rejected.ts`
 - **Contains**: `registerRejectedCommand()` function.
-- **Single Responsibility**: Shows only `Rejected` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Rejected']`.
+- **Single Responsibility**: Shows only `Rejected` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Rejected']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/directives.ts`
 - **Contains**: `registerDirectivesCommand()` function.
-- **Single Responsibility**: Shows only `Directive` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Directive']`.
+- **Single Responsibility**: Shows only `Directive` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Directive']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/tested.ts`
 - **Contains**: `registerTestedCommand()` function.
-- **Single Responsibility**: Shows `Tested` and `Not-tested` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Tested', 'Not-tested']`.
+- **Single Responsibility**: Shows `Tested` and `Not-tested` trailers, and only atoms that carry at least one of them. Delegates to `executePathQuery()` with `visibleTrailers: ['Tested', 'Not-tested']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/why.ts`
 - **Contains**: `registerWhyCommand()` function.
 - **Single Responsibility**: Decision context for a specific line/range. Uses `git blame` to find commits touching those lines, then extracts Lore trailers from each unique blame commit.
-- **Dependencies**: `TrailerParser`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IGitClient`, `PathResolver`, `IOutputFormatter`, `errors.ts`, `merge-options.ts`, `output-detail.ts`.
 
 #### `src/commands/search.ts`
 - **Contains**: `registerSearchCommand()` function, `applySearchFilters()`, `atomHasTrailer()`, `atomMatchesText()`, `buildSearchTargetDescription()` helper functions.
 - **Single Responsibility**: Cross-cutting search across all Lore atoms with filters (confidence, scope-risk, reversibility, has-trailer, author, scope, text, date range).
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IOutputFormatter`, `option-parsers.ts`, types, `constants.ts`.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types, `constants.ts`.
 
 #### `src/commands/log.ts`
 - **Contains**: `registerLogCommand()` function.
 - **Single Responsibility**: Lore-enriched git log. Shows all Lore-enriched commits, optionally filtered by path (passed after `--`).
-- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, types.
+- **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `output-detail.ts`, types.
 
 #### `src/commands/stale.ts`
 - **Contains**: `registerStaleCommand()` function.
@@ -408,20 +421,20 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/trace.ts`
 - **Contains**: `registerTraceCommand()` function.
-- **Single Responsibility**: BFS traversal of the decision chain starting from a Lore-id, following `Supersedes`, `Depends-on`, and `Related` references.
+- **Single Responsibility**: BFS traversal of the decision chain starting from a Lore-id, following `Supersedes`, `Depends-on`, and `Related` references. `--only <relationships>` (`trailerKeyListParser(REFERENCE_TRAILER_KEYS)`) restricts both the listed edges and the traversal to the named relationships; the default is all three.
 - **Depth rule**: The root is depth 0 and an edge's depth is its source depth + 1. `--max-depth N` (default 10, parsed by `parseNonNegativeInt`) lists exactly the edges whose source depth is less than N, so N=0 shows the root alone. The bound is checked when an atom is dequeued; each atom is expanded once, and edges back to an already-visited atom (cycles) are still listed.
 - **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/commit.ts`
 - **Contains**: `registerCommitCommand()` function plus input-parsing and interactive-collection helpers.
 - **Single Responsibility**: Creates Lore-enriched commits. Supports four input modes: stdin JSON (default), file JSON, CLI flags, and interactive prompts.
-- **Warnings**: validation warnings never block the commit. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
+- **Warnings**: validation warnings never block the commit, except under `[validation] strict = true`, where `CommitBuilder.validate` upgrades them all to errors (as the commit-msg hook does) so the commit fails before `git commit` runs. Builder warnings (`intent-length`, `message-length`, `trailer-count`, non-strict `required-trailer`) and the `reference-check-skipped` warning (Lore-id index could not be built) go through `formatWarnings`: `warning:` lines on stderr in text mode. The JSON success document always carries a `warnings` array of `{ severity, rule, message }`, which is `[]` when there are none, including on `--amend --no-edit`.
 - **Dependencies**: `CommitBuilder`, `IGitClient`, `IOutputFormatter`, `IPrompt`, `errors.ts`, `constants.ts`.
 
 #### `src/commands/validate.ts`
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
-- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict` (added by `[hooks] enforce = true`) upgrades them to blocking errors. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
+- **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
 - **Dependencies**: `Validator`, `IGitClient`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
@@ -431,8 +444,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/doctor.ts`
 - **Contains**: `registerDoctorCommand()` function plus health-check helpers.
-- **Single Responsibility**: Runs four health checks: config validity, Lore-id uniqueness, reference resolution, and superseded dependencies. `--all` widens the Lore-id uniqueness check to every ref.
-- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IOutputFormatter`, `constants.ts`.
+- **Single Responsibility**: Runs five health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, and the commit-msg hook. `--all` widens the Lore-id uniqueness check to every ref.
+- **Commit-msg hook check**: `IHookInstaller.inspect(repoRoot)` compares the installed hook with the script the current config generates. `current` is ok; `stale` (a Lore hook from an older CLI or an older `[hooks]` config) is a warning, ``commit-msg hook is out of date; run `lore hooks install` ``; `absent` and `foreign` (a hook Lore does not manage) are info. Outside a git repository the check is info and skipped.
+- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
 
 ### Entry Point
 
@@ -474,10 +488,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 **How**: The pipeline steps are:
 1. Resolve target (path or scope).
-2. Query atoms via `AtomRepository`.
-3. Follow links if requested.
-4. Compute supersession.
-5. Filter superseded atoms.
+2. Query atoms via `AtomRepository`. The HEAD-wide superseding-atom walk (`findSupersedingAtoms()`) starts first and runs beside the query.
+3. Follow links if requested, then keep only the atoms that carry at least one visible trailer (every atom when all are visible).
+4. Compute supersession against the unfiltered query result and the superseding atoms.
+5. Filter superseded atoms from the relevant ones.
 6. Format and output.
 
 Each command calls `executePathQuery()` with its specific `visibleTrailers` parameter, making the step-variation explicit.
@@ -576,7 +590,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 - Adding a new path-scoped query command (e.g., `lore risks`) requires only a new file calling `executePathQuery()` with a different `visibleTrailers` list.
 
 **Gaps / Risks:**
-- `atomHasTrailer()` in `SearchFilter` uses a data-driven lookup via `ARRAY_TRAILER_KEYS` and `ENUM_TRAILER_KEYS`, which is OCP-compliant for standard trailer types.
+- `hasTrailer()` in `util/trailer-presence.ts` (used by `SearchFilter.atomHasTrailer()` and the path queries) uses a data-driven lookup via `ARRAY_TRAILER_KEYS` and `ENUM_TRAILER_KEYS`, which is OCP-compliant for standard trailer types.
 - `TextFormatter.formatTrailers()` has an `if` block for each trailer key. Adding a new trailer type requires modifying this method. A data-driven approach (iterating over `LORE_TRAILER_KEYS` with a config for display) would eliminate this.
 - `Validator.trailerHasValue()` has a `switch` over all trailer keys. Same structural issue.
 - The staleness signals in `StalenessDetector.analyze()` are hardcoded as five sequential method calls. A signal-registry approach would make it open for extension.
@@ -708,11 +722,13 @@ graph LR
     PQ --> SR[SupersessionResolver]
     PQ --> PR[PathResolver]
 
+    WHY --> AR
+    WHY --> SR
     WHY --> GC[IGitClient]
-    WHY --> TP[TrailerParser]
+    WHY --> PR
     SRCH --> AR
     SRCH --> SR
-    LOG --> AR
+    LOG --> AR & SR
     STL --> AR & SR & SD[StalenessDetector]
     TRC --> AR
     CMT --> CB[CommitBuilder] & GC
@@ -793,6 +809,9 @@ sequenceDiagram
     PQ->>PR: toGitLogArgs(target)
     PR-->>PQ: ["--", "src/auth.ts"]
 
+    PQ->>AR: findSupersedingAtoms() (runs beside findByTarget)
+    AR-->>PQ: superseding LoreAtom[]
+
     PQ->>AR: findByTarget(gitLogArgs, options)
     AR->>GC: log(["--", "src/auth.ts"])
     GC-->>AR: RawCommit[]
@@ -803,7 +822,7 @@ sequenceDiagram
     end
     AR-->>PQ: LoreAtom[]
 
-    PQ->>SR: resolve(atoms)
+    PQ->>SR: resolve(atoms, supersedingAtoms)
     SR-->>PQ: Map‹loreId, SupersessionStatus›
     PQ->>SR: filterActive(atoms, map)
     SR-->>PQ: active LoreAtom[]
@@ -907,7 +926,7 @@ custom = []                    # Array of custom trailer key names to recognize
                                # e.g., ["Team", "Ticket"]
 
 [validation]
-strict = false                 # When true, missing required trailers are errors (not warnings)
+strict = false                 # When true, every warning is an error in lore commit and the commit-msg hook
 max_message_lines = 50         # Maximum total lines in a commit message
 intent_max_length = 72         # Maximum character length of the intent (subject) line
 
@@ -1121,7 +1140,7 @@ Multiple files contain hard-coded `switch`/`if` blocks that enumerate all traile
 
 | File | Location | Pattern |
 |------|----------|---------|
-| `search-filter.ts` | `atomHasTrailer()` | Data-driven via `ARRAY_TRAILER_KEYS`/`ENUM_TRAILER_KEYS` (resolved) |
+| `util/trailer-presence.ts` | `hasTrailer()` | Data-driven via `ARRAY_TRAILER_KEYS`/`ENUM_TRAILER_KEYS` (resolved) |
 | `text-formatter.ts` | `formatTrailers()` | `if(shouldShow(key))` for each key |
 | `json-formatter.ts` | `serializeTrailers()` | `if(shouldShow(key))` for each key |
 | `validator.ts` | `trailerHasValue()` | `switch(key)` over all keys |

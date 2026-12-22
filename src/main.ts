@@ -144,6 +144,7 @@ async function main(): Promise<void> {
 
   registerWhyCommand(program, {
     atomRepository,
+    supersessionResolver,
     gitClient,
     pathResolver,
     getFormatter,
@@ -189,6 +190,7 @@ async function main(): Promise<void> {
     gitClient,
     trailerParser,
     getFormatter,
+    configStrict: config.validation.strict,
   });
 
   registerSquashCommand(program, {
@@ -197,15 +199,18 @@ async function main(): Promise<void> {
     getFormatter,
   });
 
+  const hookScriptGenerator = new HookScriptGenerator();
+  const hookInstaller = new HookInstaller(hookScriptGenerator, config.hooks);
+
   registerDoctorCommand(program, {
     atomRepository,
     configLoader,
     getFormatter,
     supersessionResolver,
+    hookInstaller,
+    gitClient,
   });
 
-  const hookScriptGenerator = new HookScriptGenerator();
-  const hookInstaller = new HookInstaller(hookScriptGenerator, config.hooks);
   registerHooksCommand(program, {
     hookInstaller,
     gitClient,

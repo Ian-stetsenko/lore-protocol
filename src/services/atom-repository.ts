@@ -36,6 +36,13 @@ export class AtomRepository {
   private loreIndex: Promise<ReadonlyMap<LoreId, LoreAtom>> | null = null;
 
   /**
+   * Lazily cached HEAD-reachable atoms carrying at least one `Supersedes:` trailer.
+   * Built in a single git spawn (no `--name-only` pass) so path/filter-scoped
+   * queries can resolve cross-file supersession without scanning all history.
+   */
+  private supersedingAtomsCache: Promise<readonly LoreAtom[]> | null = null;
+
+  /**
    * Find atoms that touched the given target path/file/directory.
    * Accepts pre-resolved git log args (from PathResolver) so that
    * path resolution is the caller's responsibility (DIP).
@@ -234,6 +241,28 @@ export class AtomRepository {
   async findByRange(range: string): Promise<LoreAtom[]> {
     const rawCommits = await this.gitClient.log([range]);
     return this.parseRawCommits(rawCommits);
+  }
+
+  /**
+   * Find all HEAD-reachable Lore atoms that carry at least one `Supersedes:`
+   * trailer. Uses a single git spawn (`loreOnly` + `supersedesOnly` +
+   * `skipFilesChanged`) and caches the result per repository instance so
+   * path- and filter-scoped queries resolve cross-file supersessions accurately.
+   */
+  async findSupersedingAtoms(): Promise<readonly LoreAtom[]> {
+    this.supersedingAtomsCache ??= (async () => {
+      const rawCommits = await this.gitClient.log([], {
+        loreOnly: true,
+        supersedesOnly: true,
+        skipFilesChanged: true,
+      });
+      const atoms = await this.parseRawCommits(rawCommits);
+      return atoms.filter((atom) => atom.trailers.Supersedes.length > 0);
+    })();
+    this.supersedingAtomsCache.catch(() => {
+      this.supersedingAtomsCache = null;
+    });
+    return this.supersedingAtomsCache;
   }
 
   /**

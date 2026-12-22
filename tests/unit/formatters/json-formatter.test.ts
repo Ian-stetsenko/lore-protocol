@@ -451,3 +451,91 @@ describe('JsonFormatter', () => {
     });
   });
 });
+
+describe('JsonFormatter query detail', () => {
+  const formatter = new JsonFormatter();
+  const atom = makeAtom({
+    body: 'Why we did it.',
+    trailers: makeTrailers({ Constraint: ['must hold'], Confidence: 'high' }),
+  });
+  const queryResult = (detail: FormattableQueryResult['detail']): FormattableQueryResult => ({
+    result: {
+      command: 'constraints',
+      target: 'src/auth.ts',
+      targetType: 'file',
+      atoms: [atom],
+      meta: { totalAtoms: 1, filteredAtoms: 1, oldest: atom.date, newest: atom.date },
+    },
+    supersessionMap: new Map<string, SupersessionStatus>(),
+    visibleTrailers: ['Constraint'],
+    detail,
+  });
+
+  it('prints full detail exactly as before (golden)', () => {
+    const expected = `{
+  "lore_version": "1.0",
+  "command": "constraints",
+  "target": "src/auth.ts",
+  "target_type": "file",
+  "meta": {
+    "total_atoms": 1,
+    "filtered_atoms": 1,
+    "oldest": "2025-01-15T10:00:00.000Z",
+    "newest": "2025-01-15T10:00:00.000Z"
+  },
+  "results": [
+    {
+      "lore_id": "a1b2c3d4",
+      "commit": "abc1234567890",
+      "date": "2025-01-15T10:00:00.000Z",
+      "author": "alice@example.com",
+      "intent": "feat(auth): add login flow",
+      "body": "Why we did it.",
+      "trailers": {
+        "lore_id": "a1b2c3d4",
+        "constraint": [
+          "must hold"
+        ]
+      },
+      "files_changed": [
+        "src/auth.ts"
+      ],
+      "superseded": false,
+      "superseded_by": null
+    }
+  ]
+}`;
+
+    expect(formatter.formatQueryResult(queryResult('full'))).toBe(expected);
+  });
+
+  it('compact omits exactly commit, author, body and files_changed', () => {
+    const full = JSON.parse(formatter.formatQueryResult(queryResult('full')));
+    const compact = JSON.parse(formatter.formatQueryResult(queryResult('compact')));
+
+    const omitted = Object.keys(full.results[0]).filter(
+      (key) => !(key in compact.results[0]),
+    );
+    expect(omitted).toEqual(['commit', 'author', 'body', 'files_changed']);
+    expect(compact.results[0].trailers).toEqual(full.results[0].trailers);
+    expect(compact.results[0]).toMatchObject({
+      lore_id: 'a1b2c3d4',
+      intent: 'feat(auth): add login flow',
+      superseded: false,
+      superseded_by: null,
+    });
+  });
+
+  it('compact prints one line and adds meta.compact', () => {
+    const output = formatter.formatQueryResult(queryResult('compact'));
+
+    expect(output).not.toContain('\n');
+    expect(JSON.parse(output).meta.compact).toBe(true);
+  });
+
+  it('full detail has no meta.compact key', () => {
+    const parsed = JSON.parse(formatter.formatQueryResult(queryResult('full')));
+
+    expect('compact' in parsed.meta).toBe(false);
+  });
+});

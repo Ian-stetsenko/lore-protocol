@@ -60,14 +60,16 @@ export class HookScriptGenerator {
       lines.push('');
     }
 
-    // Run validation against the commit message file
-    const strictFlag = config.enforce ? ' --strict' : '';
+    // Run validation against the commit message file. No --strict here:
+    // `lore validate` reads `[validation] strict` itself in hook mode, so the
+    // hook and `lore commit` share one switch and never need a reinstall when
+    // it changes (#112).
     lines.push(
       '# Run Lore protocol validation against the commit message file',
       'if command -v lore &> /dev/null; then',
-      `  lore validate --commit-msg-file "$COMMIT_MSG_FILE"${strictFlag}`,
+      '  lore validate --commit-msg-file "$COMMIT_MSG_FILE"',
       'else',
-      `  npx --yes lore-protocol validate --commit-msg-file "$COMMIT_MSG_FILE"${strictFlag}`,
+      '  npx --yes lore-protocol validate --commit-msg-file "$COMMIT_MSG_FILE"',
       'fi',
       '',
     );

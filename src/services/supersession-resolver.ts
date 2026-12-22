@@ -18,6 +18,10 @@ export class SupersessionResolver {
    * cross-file supersessions retire matching atoms (and mark superseded
    * `Depends-on` targets for staleness checks) without polluting `statusMap`
    * with unrelated ids.
+   *
+   * When several atoms supersede the same id, the earliest one (author date,
+   * then Lore-id) is reported as `supersededBy`, whatever the input order or
+   * the split between `atoms` and `supersedingAtoms`, so every command agrees.
    */
   resolve(
     atoms: readonly LoreAtom[],
@@ -45,27 +49,28 @@ export class SupersessionResolver {
     // Every target atom contributes its own edges (copies of a duplicated
     // Lore-id included); externals are added once per Lore-id.
     const atomById = new Map<string, LoreAtom>();
-    const edgeAtoms: LoreAtom[] = [...atoms];
     for (const atom of atoms) {
       atomById.set(atom.loreId, atom);
     }
-    if (supersedingAtoms) {
-      for (const atom of supersedingAtoms) {
-        if (!atomById.has(atom.loreId)) {
-          atomById.set(atom.loreId, atom);
-          edgeAtoms.push(atom);
-        }
+    const externalAtoms: LoreAtom[] = [];
+    for (const atom of supersedingAtoms ?? []) {
+      if (!atomById.has(atom.loreId)) {
+        atomById.set(atom.loreId, atom);
+        externalAtoms.push(atom);
       }
     }
+    const edgeAtoms = [...atoms, ...externalAtoms].sort(compareOldestFirst);
 
-    // First pass: mark direct supersessions
+    // First pass: mark direct supersessions. Edges run oldest first and the
+    // first superseder is kept, as in the transitive pass.
     for (const atom of edgeAtoms) {
       for (const supersededId of atom.trailers.Supersedes) {
         if (!LORE_ID_PATTERN.test(supersededId)) {
           continue;
         }
 
-        if (statusMap.has(supersededId) || trackedDeps.has(supersededId)) {
+        const isTracked = statusMap.has(supersededId) || trackedDeps.has(supersededId);
+        if (isTracked && !statusMap.get(supersededId)?.superseded) {
           statusMap.set(supersededId, {
             superseded: true,
             supersededBy: atom.loreId,
@@ -155,4 +160,13 @@ export class SupersessionResolver {
       }
     }
   }
+}
+
+/** Orders atoms by author date, oldest first, with the Lore-id breaking ties. */
+function compareOldestFirst(left: LoreAtom, right: LoreAtom): number {
+  const byDate = left.date.getTime() - right.date.getTime();
+  if (byDate !== 0) {
+    return byDate;
+  }
+  return left.loreId < right.loreId ? -1 : left.loreId > right.loreId ? 1 : 0;
 }

@@ -163,10 +163,13 @@ describe('GitClient.commit and user hooks', () => {
       execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: hookRoot, env });
       execFileSync('git', ['config', 'diff.relative', 'true'], { cwd: hookRoot, env });
       execFileSync('git', ['config', 'log.follow', 'true'], { cwd: hookRoot, env });
+      // GitClient runs git with process.env, so the repo needs its own identity on CI.
+      execFileSync('git', ['config', 'user.email', 'hook@example.com'], { cwd: hookRoot, env });
+      execFileSync('git', ['config', 'user.name', 'Hook Test'], { cwd: hookRoot, env });
       const hook = join(hookRoot, '.git', 'hooks', 'pre-commit');
       writeFileSync(
         hook,
-        `#!/bin/sh\n{ git config --get diff.relative; git config --get log.follow; } > '${seenFile}'\n`,
+        `#!/bin/sh\n{ git config --get diff.relative; git config --get log.follow; } > '${seenFile.replace(/\\/g, '/')}'\n`,
       );
       chmodSync(hook, 0o755);
       writeFileSync(join(hookRoot, 'a.ts'), 'a\n');

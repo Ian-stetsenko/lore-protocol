@@ -8,6 +8,7 @@ import { registerValidateCommand } from '../../src/commands/validate.js';
 import { registerLogCommand } from '../../src/commands/log.js';
 import { GitClient } from '../../src/services/git-client.js';
 import { TrailerParser } from '../../src/services/trailer-parser.js';
+import { PendingCommitMessageParser } from '../../src/services/pending-commit-message-parser.js';
 import { AtomRepository } from '../../src/services/atom-repository.js';
 import { Validator } from '../../src/services/validator.js';
 import { SupersessionResolver } from '../../src/services/supersession-resolver.js';
@@ -75,7 +76,9 @@ describe('lore validate invalid-enum (real git integration)', () => {
     registerValidateCommand(program, {
       validator: new Validator(trailerParser, atomRepository, DEFAULT_CONFIG),
       gitClient,
-      trailerParser,
+      gitConfigReader: gitClient,
+      pendingMessageParser: new PendingCommitMessageParser(trailerParser),
+      env: {},
       getFormatter,
       configStrict: false,
     });

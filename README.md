@@ -218,6 +218,8 @@ skip_patterns = ["^Merge "]
 
 The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
 
+The hook validates the message as git will store it: comment lines, the `git commit -v` diff below the scissors line and extra whitespace are cleaned up first, following `core.commentChar` and `commit.cleanup`, and trailers are read from the body only. So the hook reports the same issues `lore validate` reports once the commit exists. A `--cleanup=<mode>` flag on `git commit` itself is not visible to the hook; set `commit.cleanup` instead.
+
 ## Environment Variables
 
 | Variable | Description |

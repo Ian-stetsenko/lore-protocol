@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`lore commit --json` errors carry the rule id**: when validation fails (for example an over-long intent under `[validation] strict = true`), each entry in the JSON error document's `messages` now has a `rule` field (`intent-length`, `trailer-count`, `reference-resolves`, ...), as success `warnings` and `lore validate --json` issues already did. Errors that come from no validation rule have `"rule": null`. Text output and exit codes are unchanged. ([#143](https://github.com/Ian-stetsenko/lore-protocol/issues/143))
+
 ## [0.10.0] - 2026-12-22
 
 Smaller query payloads for agents, tools to retire and re-find decisions as code moves, and a commit-msg hook that reads your message the way git stores it. Behaviour changes worth checking before you upgrade are under **Migration notes**.

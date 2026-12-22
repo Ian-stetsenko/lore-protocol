@@ -399,6 +399,19 @@ describe('JsonFormatter', () => {
       expect(parsed.messages[1].field).toBe('intent');
     });
 
+    it('should carry each message rule id, null when there is none (#143)', () => {
+      const output = formatter.formatError(1, [
+        { severity: 'error', rule: 'intent-length', message: 'Intent exceeds 72 characters (got 84)' },
+        { severity: 'error', message: 'No staged changes.' },
+      ]);
+      const parsed = JSON.parse(output);
+
+      expect(parsed.messages).toEqual([
+        { severity: 'error', rule: 'intent-length', field: null, message: 'Intent exceeds 72 characters (got 84)' },
+        { severity: 'error', rule: null, field: null, message: 'No staged changes.' },
+      ]);
+    });
+
     it('should include all validation issue details in JSON output', () => {
       const output = formatter.formatError(1, [
         { severity: 'error', message: 'Required trailer "Assisted-by" is missing' },

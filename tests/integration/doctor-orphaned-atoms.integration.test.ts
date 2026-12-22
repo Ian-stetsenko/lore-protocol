@@ -65,7 +65,7 @@ beforeAll(() => {
   // Kept file: never orphaned.
   writeFile('src/kept.ts', 'export const kept = 1;\n');
   commitAll('feat: add kept\n\nLore-id: cccc3333\nRejected: a class | overkill');
-  // Non-ASCII path kept at HEAD: git quotes it the same way in both listings.
+  // Non-ASCII path kept at HEAD: both listings hold the real name (#134).
   writeFile('docs/café.md', 'menu\n');
   commitAll('docs: add café\n\nLore-id: dddd4444\nConstraint: keep the accent');
   // Non-ASCII path later deleted: orphaned.
@@ -111,13 +111,13 @@ async function runDoctor(cwd: string) {
 }
 
 const EXPECTED_DETAILS = [
-  'Atom eeee5555 (docs: add naive): "docs/na\\303\\257ve.md"',
+  'Atom eeee5555 (docs: add naive): docs/naïve.md',
   'Atom bbbb2222 (feat: add old name): src/old-name.ts',
   'Atom aaaa1111 (feat: add deleted): src/deleted.ts',
 ];
 
 describe('lore doctor orphaned atoms (real git)', () => {
-  it('flags deleted and renamed-away files, not kept or quoted non-ASCII ones', async () => {
+  it('flags deleted and renamed-away files, not kept non-ASCII ones', async () => {
     const check = await runDoctor(root);
 
     expect(check).toEqual({
@@ -142,7 +142,7 @@ describe('lore doctor orphaned atoms (real git)', () => {
     expect(files).toEqual(
       new Set([
         '.gitignore',
-        '"docs/caf\\303\\251.md"',
+        'docs/café.md',
         'src/kept.ts',
         'src/new-name.ts',
       ]),

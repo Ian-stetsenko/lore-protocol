@@ -65,6 +65,45 @@ const REPO_RELATIVE_DIFF = ['-c', 'diff.relative=false'] as const;
  */
 const DRIFT_DIFF_ARGS = ['-c', '--name-only', '--no-renames'] as const;
 
+/**
+ * Path listings are read NUL-terminated (`-z`): git then prints every path
+ * as is, with no core.quotePath C-quoting of non-ASCII bytes, tabs, quotes
+ * or newlines, so stored paths are the real file names.
+ */
+const NUL = '\0';
+
+/** One `--format=%x1E<header> -z --name-only` record: its header and its files. */
+interface PathRecord {
+  readonly header: string;
+  readonly files: readonly string[];
+}
+
+/**
+ * Parse `git log -z --name-only --format=%x1E<header>` output. With -z git
+ * ends each header and each path with NUL and puts one newline before a
+ * commit's first path, so the stream splits into NUL-separated tokens where
+ * a token starting with 0x1E opens a record. Commits without files (merges,
+ * empty commits) are records with no files.
+ */
+function parsePathRecords(stdout: string): PathRecord[] {
+  const records: { header: string; files: string[] }[] = [];
+  for (const token of stdout.split(NUL)) {
+    if (token.startsWith(RECORD_SEP)) {
+      records.push({ header: token.slice(RECORD_SEP.length), files: [] });
+      continue;
+    }
+    const current = records[records.length - 1];
+    if (!current || token.length === 0) continue;
+    current.files.push(current.files.length === 0 && token.startsWith('\n') ? token.slice(1) : token);
+  }
+  return records;
+}
+
+/** Split NUL-terminated `-z` path output into paths. */
+function splitNulPaths(stdout: string): string[] {
+  return stdout.split(NUL).filter(path => path.length > 0);
+}
+
 /** The git subcommand in an argument list, skipping leading `-c <name=value>` pairs. */
 function subcommandOf(args: readonly string[]): string | undefined {
   let index = 0;
@@ -380,13 +419,14 @@ export class GitClient implements IGitClient, IGitConfigReader {
       'diff-tree',
       '--no-commit-id',
       '--name-only',
+      '-z',
       '-r',
       // A root commit has no parent to diff against: without --root it
       // would list no files and read as an empty commit.
       '--root',
       commitHash,
     ]);
-    return stdout.trim().split('\n').filter(line => line.length > 0);
+    return splitNulPaths(stdout);
   }
 
   /**
@@ -430,7 +470,7 @@ export class GitClient implements IGitClient, IGitConfigReader {
   /** Changed files of every commit the log args select, in one pass. */
   private async listFilesByRange(args: readonly string[]): Promise<Map<string, readonly string[]>> {
     const stdout = await this.exec([
-      ...REPO_RELATIVE_DIFF, 'log', '--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args,
+      ...REPO_RELATIVE_DIFF, 'log', '-z', '--name-only', '--no-renames', '--full-diff', `--format=%x1E%H`, ...args,
     ]);
     return this.parseFilesChangedOutput(stdout);
   }
@@ -443,7 +483,7 @@ export class GitClient implements IGitClient, IGitConfigReader {
     const filesByHash = new Map<string, readonly string[]>();
     for (const chunk of chunked(hashes, NO_WALK_HASH_CHUNK)) {
       const stdout = await this.exec([
-        ...REPO_RELATIVE_DIFF, 'log', '--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...chunk,
+        ...REPO_RELATIVE_DIFF, 'log', '-z', '--name-only', '--no-renames', `--format=%x1E%H`, '--no-walk', ...chunk,
       ]);
       for (const [hash, files] of this.parseFilesChangedOutput(stdout)) {
         filesByHash.set(hash, files);
@@ -453,33 +493,11 @@ export class GitClient implements IGitClient, IGitConfigReader {
   }
 
   /**
-   * Parse `git log --name-only --format=%x1E%H` output into a hash -> files map.
-   * Each record is "<hash>\n\n<file per line>"; commits without a diff (merges)
-   * emit only the hash line. Paths cannot contain \n and a 0x1E byte in a
-   * path is pathological, so the split is unambiguous.
+   * Parse `git log -z --name-only --format=%x1E%H` output into a hash -> files
+   * map. Commits without a diff (merges) map to no files.
    */
   private parseFilesChangedOutput(stdout: string): Map<string, readonly string[]> {
-    const map = new Map<string, readonly string[]>();
-    if (!stdout.trim()) {
-      return map;
-    }
-
-    for (const chunk of stdout.split(RECORD_SEP)) {
-      if (!chunk.trim()) continue;
-      const separatorIndex = chunk.indexOf('\n\n');
-      if (separatorIndex === -1) {
-        map.set(chunk.trim(), []);
-        continue;
-      }
-      const hash = chunk.slice(0, separatorIndex).trim();
-      const files = chunk
-        .slice(separatorIndex + 2)
-        .split('\n')
-        .filter(line => line.length > 0);
-      map.set(hash, files);
-    }
-
-    return map;
+    return new Map(parsePathRecords(stdout).map(record => [record.header.trim(), record.files]));
   }
 
   /**
@@ -500,20 +518,19 @@ export class GitClient implements IGitClient, IGitConfigReader {
     // while this client may run from a subdirectory. The `:(top)` pathspec
     // magic anchors the path at the repository root regardless of cwd, so
     // `lore stale` no longer reports zero drift from nested directories (#60).
+    // `literal` matches the stored path itself, never as a glob.
     const stdout = await this.exec([
       ...REPO_RELATIVE_DIFF,
       'log',
       '--full-history',
+      '-z',
       ...DRIFT_DIFF_ARGS,
       '--format=%x1E',
       `${sinceCommitHash}..HEAD`,
       '--',
-      `:(top)${path}`,
+      `:(top,literal)${path}`,
     ], HISTORY_WALK_MAX_BUFFER);
-    return stdout
-      .split(RECORD_SEP)
-      .filter((record) => record.split(/\r?\n/).some((line) => line.trim() === path))
-      .length;
+    return parsePathRecords(stdout).filter((record) => record.files.includes(path)).length;
   }
 
   /**
@@ -543,6 +560,7 @@ export class GitClient implements IGitClient, IGitConfigReader {
     const stdout = await this.exec([
       ...REPO_RELATIVE_DIFF,
       'log',
+      '-z',
       `--format=%x1E%H%x1F%P`,
       ...DRIFT_DIFF_ARGS,
       'HEAD',
@@ -551,28 +569,21 @@ export class GitClient implements IGitClient, IGitConfigReader {
     const parentsByHash = new Map<string, readonly string[]>();
     const commitsByFile = new Map<string, string[]>();
 
-    for (const chunk of stdout.split(RECORD_SEP)) {
-      if (!chunk.trim()) continue;
-      const newlineIndex = chunk.indexOf('\n');
-      const header = (newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex)).trim();
-      const [hash, parentsStr] = header.split(FIELD_SEP);
+    for (const record of parsePathRecords(stdout)) {
+      const [hash, parentsStr] = record.header.trim().split(FIELD_SEP);
       if (!hash) continue;
 
       const parents = (parentsStr ?? '').trim().split(' ').filter(Boolean);
       parentsByHash.set(hash, parents);
 
-      if (newlineIndex !== -1) {
-        const fileLines = chunk.slice(newlineIndex + 1).split(/\r?\n/);
-        for (const rawLine of fileLines) {
-          const filePath = rawLine.trim();
-          if (!filePath || !wantedPaths.has(filePath)) continue;
-          let list = commitsByFile.get(filePath);
-          if (!list) {
-            list = [];
-            commitsByFile.set(filePath, list);
-          }
-          list.push(hash);
+      for (const filePath of record.files) {
+        if (!wantedPaths.has(filePath)) continue;
+        let list = commitsByFile.get(filePath);
+        if (!list) {
+          list = [];
+          commitsByFile.set(filePath, list);
         }
+        list.push(hash);
       }
     }
 
@@ -658,13 +669,12 @@ export class GitClient implements IGitClient, IGitConfigReader {
 
   async listHeadFiles(): Promise<ReadonlySet<string>> {
     // --full-tree: repo-relative paths from any subdirectory, like log
-    // --name-only. No -z, so non-ASCII paths are quoted (core.quotePath)
-    // exactly as filesChanged entries are.
+    // --name-only. -z prints real paths, as filesChanged entries are.
     const stdout = await this.exec(
-      ['ls-tree', '-r', '--name-only', '--full-tree', 'HEAD'],
+      ['ls-tree', '-r', '--name-only', '-z', '--full-tree', 'HEAD'],
       HISTORY_WALK_MAX_BUFFER,
     );
-    return new Set(stdout.split('\n').filter((line) => line.length > 0));
+    return new Set(splitNulPaths(stdout));
   }
 
   async getHeadPathType(path: string): Promise<HeadObjectType | null> {

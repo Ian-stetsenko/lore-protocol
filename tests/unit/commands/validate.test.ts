@@ -236,6 +236,14 @@ describe('registerValidateCommand exit codes', () => {
     expect(process.exitCode).toBe(2);
   });
 
+  it('tells the validator the file list is unknown in hook mode', async () => {
+    const h = buildHarness([], [makeResult([])]);
+
+    await h.program.parseAsync(['node', 'lore', 'validate', '--commit-msg-file', 'MSG']);
+
+    expect(h.validate).toHaveBeenCalledWith([expect.anything()], { filesKnown: false });
+  });
+
   it('exits 0 in hook mode when clean', async () => {
     const h = buildHarness([], [makeResult([])]);
 

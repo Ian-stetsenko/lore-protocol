@@ -135,6 +135,7 @@ A `Lore-id` is generated automatically -- do not include one.
 - `Supersedes` retires everything in that atom, not just the clause you are changing. Restate only the clauses that still hold and concern the files this commit touches.
 - Clauses that still hold for other files belong in focused atoms on commits that touch those files. If none is due, leave the old atom active until then.
 - Before retiring an atom, list the atoms that reference it with `lore search --text <lore-id> --json`. Their `Depends-on` moves to your superseding atom without a `lore doctor` warning, so restate what they rely on or update them. Keep to 5 or fewer `Supersedes` values per commit.
+- To retire without changing files, use `lore commit --allow-empty --intent "..." --supersedes <lore-id>`, with no `Constraint`, `Rejected` or `Directive` on it.
 
 ---
 

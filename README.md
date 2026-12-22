@@ -174,6 +174,8 @@ Every Lore-enriched commit carries a `Lore-id` and any combination of these trai
 5. Before retiring an atom, list the atoms that reference it with `lore search --text <id> --json`. `lore doctor` treats their `Depends-on` as moved to your superseding atom and does not warn, so restate what they rely on in your commit or update them. (`lore trace <id>` shows only the atoms the id itself references.)
 6. If the file was renamed or split, restate the clauses that still hold on the new file.
 
+To retire without changing files, use `lore commit --allow-empty --intent "chore(lore): retire ..." --supersedes <id>`. Keep `Constraint`, `Rejected` and `Directive` off that commit: path queries never show a commit that changes no files.
+
 To retire many atoms, keep each commit to 5 or fewer `Supersedes` values; more than 5 values for one trailer gives a `trailer-count` warning.
 
 ## Configuration

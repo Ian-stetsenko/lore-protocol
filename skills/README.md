@@ -23,6 +23,7 @@ Every adapter tells the agent:
 2. **Respect what it finds** -- constraints are inviolable, rejected approaches are off-limits, directives are standing orders
 3. **Commit with Lore** -- pass JSON to `lore commit` (heredoc or `--file`) with the right trailers
 4. **The JSON schema** -- exact format for `lore commit` JSON input
+5. **Supersede whole atoms** -- `Supersedes` retires the whole earlier atom, so the new commit restates only what still holds
 
 ## Universal Reference
 

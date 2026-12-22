@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`Supersedes` is documented as retiring the whole atom**: the README trailer table and every agent instruction file in `skills/` now say that `Supersedes` retires the whole earlier atom, so every `Constraint`, `Rejected` and `Directive` in it stops applying, and that the new commit restates only what still holds and concerns the files it touches. A new README section, "Changing or retiring a decision", covers finding the id (`lore context <path> --all --json`), moving clauses about other files into focused atoms, checking dependents with `lore trace <id>` first, renamed or split files, and keeping retirements to 5 or fewer `Supersedes` values per commit. Behaviour is unchanged. ([#108](https://github.com/Ian-stetsenko/lore-protocol/issues/108))
 - **Narrow queries list only matching atoms**: `lore constraints`, `rejected`, `directives` and `tested` / `coverage` drop atoms that carry none of the trailers the command shows, in text and JSON. They used to list every atom on the path, most of them with an empty `trailers` object. `meta.total_atoms` counts the matching atoms before supersession and `--limit`, and `--limit N` returns up to N matching atoms. Supersession is still worked out over every atom, so an atom without the trailer still retires the atoms it supersedes. `lore context` is unchanged. ([#107](https://github.com/Ian-stetsenko/lore-protocol/issues/107))
 
 ### Migration notes

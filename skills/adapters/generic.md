@@ -71,6 +71,8 @@ Extra trailers such as `Co-Authored-By` go **inside** `trailers` (any key not li
 
 Only `intent` is required. `Lore-id` is auto-generated.
 
+`Supersedes` retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in your commit only what still holds and concerns the files you changed.
+
 ### When to Add Trailers
 
 | Situation | Trailer |

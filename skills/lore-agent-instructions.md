@@ -38,7 +38,7 @@ lore context <path> --json
 | **Scope-risk** | Blast radius (`narrow`, `moderate`, `wide`). | Wide scope-risk = be extra careful, test thoroughly. |
 | **Reversibility** | How hard to undo (`clean`, `migration-needed`, `irreversible`). | Irreversible = do not change without explicit user approval. |
 | **Not-tested** | Known gaps in test coverage. | Be aware these areas may break silently. |
-| **Supersedes** | This atom replaced a previous decision (by Lore-id). | The superseded decision is obsolete -- ignore it. |
+| **Supersedes** | This atom replaced a previous decision (by Lore-id). | The superseded atom is obsolete as a whole -- ignore all of it. |
 
 ### Query Workflow
 
@@ -111,6 +111,8 @@ Extra trailers such as `Co-Authored-By` go **inside** `trailers` (any key not li
 
 A `Lore-id` is generated automatically -- do not include one.
 
+`Supersedes` retires the whole earlier atom: every Constraint, Rejected and Directive in it stops applying. Restate in your commit only what still holds and concerns the files you changed.
+
 ### What to Include in Trailers
 
 | Situation | Trailers to Add |
@@ -124,6 +126,13 @@ A `Lore-id` is generated automatically -- do not include one.
 | You tested specific scenarios | `Tested: ["scenario 1", "scenario 2"]` |
 | You know something is untested | `Not-tested: ["the gap"]` |
 | This replaces a previous decision | `Supersedes: ["<lore-id>"]` |
+
+### Changing a Decision
+
+- Find the atom's id with `lore context <path> --all --json`.
+- `Supersedes` retires everything in that atom, not just the clause you are changing. Restate only the clauses that still hold and concern the files this commit touches.
+- Clauses that still hold for other files belong in focused atoms on commits that touch those files. If none is due, leave the old atom active until then.
+- Before retiring an atom, run `lore trace <lore-id> --json`: atoms that depend on it treat the superseding atom as the one they depend on. Keep to 5 or fewer `Supersedes` values per commit.
 
 ---
 

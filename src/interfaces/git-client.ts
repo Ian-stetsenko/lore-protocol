@@ -27,6 +27,12 @@ export interface CommitOptions {
   readonly allowEmpty?: boolean;
 }
 
+/**
+ * git log's rename-following flag. Callers put it in IGitClient.log args
+ * (PathResolver does for --follow-renames); only GitClient interprets it.
+ */
+export const GIT_FOLLOW_ARG = '--follow';
+
 export interface DriftQuery {
   readonly path: string;
   readonly sinceCommitHash: string;

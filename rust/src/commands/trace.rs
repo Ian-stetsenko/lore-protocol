@@ -3,6 +3,9 @@
 //! Depth: the root is depth 0 and an edge's depth is its source depth + 1.
 //! `--max-depth N` lists exactly the edges whose source depth is < N, so N=0
 //! shows the root alone.
+//!
+//! `--only` restricts both the listed edges and the traversal to the named
+//! relationships (default: all three).
 
 use std::collections::{HashSet, VecDeque};
 
@@ -35,6 +38,12 @@ pub fn run(args: &TraceArgs, deps: &TraceDeps<'_>, io: &mut Io<'_>) -> Result<i3
         )));
     };
 
+    // Canonical relationship order, whatever order `--only` named them in.
+    let followed_keys: Vec<TrailerKey> = TrailerKey::REFERENCE
+        .into_iter()
+        .filter(|key| args.only.as_ref().is_none_or(|only| only.0.contains(key)))
+        .collect();
+
     let mut edges: Vec<TraceEdge> = Vec::new();
     let mut visited: HashSet<String> = HashSet::new();
     visited.insert(root.lore_id.clone());
@@ -51,7 +60,7 @@ pub fn run(args: &TraceArgs, deps: &TraceDeps<'_>, io: &mut Io<'_>) -> Result<i3
         if depth >= args.max_depth {
             continue;
         }
-        for key in TrailerKey::REFERENCE {
+        for &key in &followed_keys {
             let Some(ref_ids) = current.trailers.array_values(key) else {
                 continue;
             };

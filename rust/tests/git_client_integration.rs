@@ -8,7 +8,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::{git_available, Repo};
-use lore::interfaces::git_client::{CommitOptions, GitClient, LogOptions};
+use lore::interfaces::git_client::{
+    drift_query_key, CommitOptions, DriftQuery, GitClient, LogOptions,
+};
 use lore::services::git_client::ProcessGitClient;
 
 struct Fixture {
@@ -217,6 +219,152 @@ fn counts_commits_touching_a_repository_relative_path_even_when_cwd_is_nested() 
                 .expect("count from subdir"),
             1
         );
+    });
+}
+
+fn drift(path: &str, since: &str) -> DriftQuery {
+    DriftQuery {
+        path: path.to_owned(),
+        since_commit_hash: since.to_owned(),
+    }
+}
+
+#[test]
+fn batch_drift_matches_count_commits_since_from_root_and_subdir_supports_short_hashes_and_omits_unknown_hashes(
+) {
+    with_fixture(|f| {
+        let short_atom = &f.atom[..8];
+        let unknown = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        let queries = [
+            drift("project/src/file.ts", &f.atom),
+            drift("project/src/other.ts", &f.atom),
+            drift("project/src/file.ts", short_atom),
+            drift("project/src/file.ts", unknown),
+        ];
+
+        let root_counts = f
+            .client()
+            .count_commits_since_batch(&queries)
+            .expect("batch supported")
+            .expect("batch counts");
+        let subdir_counts = f
+            .subdir_client("project/src")
+            .count_commits_since_batch(&queries)
+            .expect("batch supported")
+            .expect("batch counts");
+
+        let key = |since: &str, path: &str| drift_query_key(since, path);
+        assert_eq!(
+            root_counts.get(&key(&f.atom, "project/src/file.ts")),
+            Some(&1)
+        );
+        assert_eq!(
+            root_counts.get(&key(&f.atom, "project/src/other.ts")),
+            Some(&1)
+        );
+        assert_eq!(
+            root_counts.get(&key(short_atom, "project/src/file.ts")),
+            Some(&1)
+        );
+        assert!(!root_counts.contains_key(&key(unknown, "project/src/file.ts")));
+        assert_eq!(subdir_counts, root_counts);
+    });
+}
+
+#[test]
+fn batch_drift_returns_an_empty_map_for_empty_queries() {
+    with_fixture(|f| {
+        let counts = f
+            .client()
+            .count_commits_since_batch(&[])
+            .expect("batch supported")
+            .expect("batch counts");
+        assert!(counts.is_empty());
+    });
+}
+
+#[test]
+fn batch_drift_matches_count_commits_since_for_every_pair_on_merged_history() {
+    if !git_available() {
+        eprintln!("git not available; skipping integration test");
+        return;
+    }
+    let repo = Repo::new();
+    for (k, v) in repo.env() {
+        std::env::set_var(k, v);
+    }
+    let mut ids: Vec<String> = Vec::new();
+    ids.push(repo.commit("shared.ts", "chore: base"));
+    repo.commit("other.ts", "chore: unrelated");
+
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    ids.push(repo.commit("shared.ts", "feat: side change"));
+    ids.push(repo.commit("side-only.ts", "feat: side-only file"));
+
+    repo.git(&["checkout", "-q", "main"]);
+    ids.push(repo.commit("shared.ts", "feat: main change"));
+    // Conflicting merge, resolved by hand: the resolution touches shared.ts.
+    let merge = std::process::Command::new("git")
+        .args(["merge", "-q", "--no-edit", "side"])
+        .current_dir(repo.path())
+        .envs(repo.env())
+        .output()
+        .expect("git merge runs");
+    if !merge.status.success() {
+        repo.write("shared.ts", "resolved\n");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "--no-edit"]);
+    }
+    ids.push(repo.commit("shared.ts", "feat: after merge"));
+
+    let client = ProcessGitClient::new(Some(repo.path().to_path_buf()));
+    let paths = ["shared.ts", "other.ts", "side-only.ts"];
+    let queries: Vec<DriftQuery> = ids
+        .iter()
+        .flat_map(|id| paths.iter().map(move |path| drift(path, id)))
+        .collect();
+
+    let batch = client
+        .count_commits_since_batch(&queries)
+        .expect("batch supported")
+        .expect("batch counts");
+
+    for query in &queries {
+        let expected = client
+            .count_commits_since(&query.path, &query.since_commit_hash)
+            .expect("count");
+        assert_eq!(
+            batch.get(&drift_query_key(&query.since_commit_hash, &query.path)),
+            Some(&expected),
+            "{query:?}"
+        );
+    }
+}
+
+#[test]
+fn supersedes_only_walk_accepts_every_trailer_form_and_skips_files_changed() {
+    with_fixture(|f| {
+        let spaced = f.commit(
+            "project/src/a.ts",
+            "feat: spaced\n\nLore-id: dddd4444\nSupersedes : aaaa1111",
+        );
+        let plain = f.commit(
+            "project/src/b.ts",
+            "feat: plain\n\nLore-id: eeee5555\nSupersedes: bbbb2222",
+        );
+        f.commit(
+            "project/src/c.ts",
+            "feat: no supersedes\n\nLore-id: ffff6666\nRelated: aaaa1111",
+        );
+
+        let commits = f
+            .client()
+            .log(&[], LogOptions::SUPERSEDING_ONLY)
+            .expect("log");
+        let hashes: Vec<&str> = commits.iter().map(|c| c.hash.as_str()).collect();
+
+        assert_eq!(hashes, vec![plain.as_str(), spaced.as_str()]);
+        assert!(commits.iter().all(|c| c.files_changed.is_empty()));
     });
 }
 

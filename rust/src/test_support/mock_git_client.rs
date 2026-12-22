@@ -1,9 +1,10 @@
 //! Scriptable `GitClient` double that records every call.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use crate::interfaces::git_client::{
-    BlameLine, CommitOptions, CommitResult, GitClient, LogOptions, RawCommit,
+    BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, LogOptions, RawCommit,
 };
 use crate::util::{LoreError, Result};
 
@@ -31,6 +32,7 @@ pub enum GitCall {
         path: String,
         since: String,
     },
+    CountCommitsSinceBatch(Vec<DriftQuery>),
     ResolveRef(String),
     HeadMessage,
 }
@@ -41,11 +43,13 @@ type CommitFn = Box<dyn Fn(&str, CommitOptions) -> Result<CommitResult>>;
 type StrResultFn = Box<dyn Fn() -> Result<String>>;
 type FilesFn = Box<dyn Fn(&str) -> Result<Vec<String>>>;
 type CountFn = Box<dyn Fn(&str, &str) -> Result<usize>>;
+type BatchFn = Box<dyn Fn(&[DriftQuery]) -> Result<HashMap<String, usize>>>;
 type RefFn = Box<dyn Fn(&str) -> Result<String>>;
 
 /// Defaults: `log` -> `[]`, `blame` -> `[]`, `commit` -> `abc1234`,
 /// staged changes present, repo root `/repo`, inside a repo, no files
-/// changed, zero commits since, `resolve_ref` -> `abc1234`, empty HEAD message.
+/// changed, zero commits since, no batch drift support (unless scripted),
+/// `resolve_ref` -> `abc1234`, empty HEAD message.
 pub struct MockGitClient {
     log_fn: RefCell<LogFn>,
     blame_fn: RefCell<BlameFn>,
@@ -55,6 +59,7 @@ pub struct MockGitClient {
     is_inside_repo: RefCell<bool>,
     files_changed_fn: RefCell<FilesFn>,
     count_commits_since_fn: RefCell<CountFn>,
+    count_commits_since_batch_fn: RefCell<Option<BatchFn>>,
     resolve_ref_fn: RefCell<RefFn>,
     head_message_fn: RefCell<StrResultFn>,
     calls: RefCell<Vec<GitCall>>,
@@ -82,6 +87,7 @@ impl MockGitClient {
             is_inside_repo: RefCell::new(true),
             files_changed_fn: RefCell::new(Box::new(|_| Ok(Vec::new()))),
             count_commits_since_fn: RefCell::new(Box::new(|_, _| Ok(0))),
+            count_commits_since_batch_fn: RefCell::new(None),
             resolve_ref_fn: RefCell::new(Box::new(|_| Ok("abc1234".to_owned()))),
             head_message_fn: RefCell::new(Box::new(|| Ok(String::new()))),
             calls: RefCell::new(Vec::new()),
@@ -151,6 +157,14 @@ impl MockGitClient {
         *self.count_commits_since_fn.borrow_mut() = Box::new(f);
     }
 
+    /// Support batched drift counts, answered by `f`.
+    pub fn set_count_commits_since_batch(
+        &self,
+        f: impl Fn(&[DriftQuery]) -> Result<HashMap<String, usize>> + 'static,
+    ) {
+        *self.count_commits_since_batch_fn.borrow_mut() = Some(Box::new(f));
+    }
+
     pub fn set_resolve_ref(&self, f: impl Fn(&str) -> Result<String> + 'static) {
         *self.resolve_ref_fn.borrow_mut() = Box::new(f);
     }
@@ -204,6 +218,18 @@ impl MockGitClient {
             .iter()
             .filter_map(|c| match c {
                 GitCall::CountCommitsSince { path, since } => Some((path.clone(), since.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The queries of every `count_commits_since_batch` call, in order.
+    pub fn count_commits_since_batch_calls(&self) -> Vec<Vec<DriftQuery>> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter_map(|c| match c {
+                GitCall::CountCommitsSinceBatch(queries) => Some(queries.clone()),
                 _ => None,
             })
             .collect()
@@ -270,6 +296,16 @@ impl GitClient for MockGitClient {
             since: since_commit_hash.to_owned(),
         });
         (self.count_commits_since_fn.borrow())(path, since_commit_hash)
+    }
+
+    fn count_commits_since_batch(
+        &self,
+        queries: &[DriftQuery],
+    ) -> Option<Result<HashMap<String, usize>>> {
+        let batch = self.count_commits_since_batch_fn.borrow();
+        let f = batch.as_ref()?;
+        self.record(GitCall::CountCommitsSinceBatch(queries.to_vec()));
+        Some(f(queries))
     }
 
     fn resolve_ref(&self, reference: &str) -> Result<String> {

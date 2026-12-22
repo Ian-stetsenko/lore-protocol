@@ -68,6 +68,11 @@ pub struct AtomRepository<'a> {
     /// Lazily built Lore-id -> atom index: HEAD-reachable atoms first, then
     /// an `--all` pass that fills ids living only off the current branch.
     lore_index: RefCell<Option<Rc<LoreIdIndex>>>,
+    /// Lazily cached HEAD-reachable atoms carrying at least one `Supersedes`
+    /// trailer, from a single git spawn (no `--name-only` pass), so path-
+    /// and filter-scoped queries resolve cross-file supersession without
+    /// scanning all history.
+    superseding_atoms: RefCell<Option<Rc<Vec<LoreAtom>>>>,
 }
 
 impl<'a> AtomRepository<'a> {
@@ -84,6 +89,7 @@ impl<'a> AtomRepository<'a> {
             parser,
             custom_trailer_keys,
             lore_index: RefCell::new(None),
+            superseding_atoms: RefCell::new(None),
         }
     }
 
@@ -284,6 +290,27 @@ impl<'a> AtomRepository<'a> {
     pub fn find_by_range(&self, range: &str) -> Result<Vec<LoreAtom>> {
         let raw = self.git.log(&[range.to_owned()], LogOptions::default())?;
         Ok(self.parse_raw_commits(&raw))
+    }
+
+    /// Every HEAD-reachable Lore atom carrying at least one `Supersedes`
+    /// trailer, from one git spawn (`lore_only` + `supersedes_only` +
+    /// `skip_files_changed`). Cached per instance; only a successful walk is
+    /// cached, so a failed one is retried on the next call.
+    pub fn find_superseding_atoms(&self) -> Result<Rc<Vec<LoreAtom>>> {
+        if let Some(atoms) = self.superseding_atoms.borrow().as_ref() {
+            return Ok(Rc::clone(atoms));
+        }
+
+        let raw = self.git.log(&[], LogOptions::SUPERSEDING_ONLY)?;
+        let atoms: Vec<LoreAtom> = self
+            .parse_raw_commits(&raw)
+            .into_iter()
+            .filter(|atom| !atom.trailers.supersedes.is_empty())
+            .collect();
+
+        let atoms = Rc::new(atoms);
+        *self.superseding_atoms.borrow_mut() = Some(Rc::clone(&atoms));
+        Ok(atoms)
     }
 
     /// Find all Lore atoms, optionally filtered by date range and count.

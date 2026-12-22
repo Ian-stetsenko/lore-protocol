@@ -334,13 +334,31 @@ mod log_args {
     }
 
     #[test]
+    fn supersedes_only_prepends_an_all_match_supersedes_grep_before_the_lore_id_grep() {
+        let args =
+            ProcessGitClient::effective_log_args(&owned(&["-5"]), &LogOptions::SUPERSEDING_ONLY);
+
+        assert_eq!(
+            args,
+            owned(&[
+                "--all-match",
+                "--extended-regexp",
+                "--grep=^Supersedes[[:space:]]*:",
+                "--extended-regexp",
+                "--grep=^Lore-id:[[:space:]]*[0-9a-f]{8}",
+                "-5",
+            ])
+        );
+    }
+
+    #[test]
     fn without_scope_the_args_are_unchanged() {
         let args = ProcessGitClient::effective_log_args(&owned(&["-1"]), &LogOptions::default());
         assert_eq!(args, owned(&["-1"]));
 
         let empty_scope = LogOptions {
-            lore_only: false,
             scope: Some(String::new()),
+            ..LogOptions::default()
         };
         assert_eq!(
             ProcessGitClient::effective_log_args(&owned(&["-1"]), &empty_scope),

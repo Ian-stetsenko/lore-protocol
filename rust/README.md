@@ -180,6 +180,20 @@ Where the two implementations differ it is deliberate and listed here.
   git error, exit 2 (TS reported a `NaN` drift count).
 - **Git output size.** No cap; TS fails with a git error once a git command
   writes more than 10 MB to stdout.
+- **Failing path queries.** `context`, `constraints`, `rejected`,
+  `directives` and `tested` start their HEAD-wide superseding-atom walk
+  before their own query in TS and never await it when that query fails. On
+  an unborn HEAD both fail, and Node exits 1 on the unhandled rejection with
+  a stack trace. Rust reports the git error through the formatter, exit 2,
+  like every other git failure. The parity suite leaves those cases out of
+  the unborn-repository fixture.
+- **Superseding-atom walk.** Rust runs the walk only once the query has
+  found atoms (TS starts it beside the query and discards it when there are
+  none), and runs it after the query instead of concurrently. Output is the
+  same; only the number of git processes differs.
+- **Batched drift.** `lore stale` counts drift in one `git log` pass like
+  TS. TS falls back to per-file counts when that pass exceeds its 256 MB
+  output buffer; Rust has no cap, so it only falls back on a git failure.
 - **Git failure text.** When git fails with empty stderr, Rust appends the
   exit status (`git log failed: exit status: 128`); TS prints the bare
   prefix (`git log failed: `).

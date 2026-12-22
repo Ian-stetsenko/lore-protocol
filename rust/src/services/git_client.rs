@@ -4,7 +4,7 @@
 //! [`GitClient`](crate::interfaces::GitClient) port. All git format strings
 //! live here; the repository layer never builds them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -12,7 +12,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::interfaces::git_client::{
-    BlameLine, CommitOptions, CommitResult, GitClient, LogOptions, RawCommit,
+    drift_query_key, BlameLine, CommitOptions, CommitResult, DriftQuery, GitClient, LogOptions,
+    RawCommit,
 };
 use crate::util::{LoreError, Result};
 
@@ -38,6 +39,18 @@ const LOG_FORMAT: &str = "%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold
 const LORE_ONLY_ARGS: [&str; 2] = [
     "--extended-regexp",
     "--grep=^Lore-id:[[:space:]]*[0-9a-f]{8}",
+];
+
+/// Git-level pre-filter for the HEAD supersession walk
+/// ([`LogOptions::supersedes_only`]): commits carrying a `Supersedes:`
+/// trailer key. The match stops at the colon because git's trailer parser
+/// also accepts a value folded onto its own line and a space before the
+/// colon; the parser stays authoritative for the value. Combined with
+/// another `--grep` it needs `--all-match`.
+const SUPERSEDES_ONLY_ARGS: [&str; 3] = [
+    "--all-match",
+    "--extended-regexp",
+    "--grep=^Supersedes[[:space:]]*:",
 ];
 
 /// Flags that AND the scope grep with the Lore-id pre-filter, case-insensitively.
@@ -115,10 +128,15 @@ impl ProcessGitClient {
     }
 
     /// The `git log` arguments after the [`LogOptions`] pre-filters: the
-    /// scope grep (when set), then the Lore-id grep (when `lore_only`), then
-    /// the caller's args. The bulk `--name-only` pass reuses them verbatim.
+    /// `Supersedes` grep (when `supersedes_only`), the scope grep (when
+    /// set), then the Lore-id grep (when `lore_only`), then the caller's
+    /// args. The bulk `--name-only` pass reuses them verbatim.
     fn effective_log_args(args: &[String], options: &LogOptions) -> Vec<String> {
-        let mut effective_args: Vec<String> = Vec::with_capacity(args.len() + 6);
+        let mut effective_args: Vec<String> = Vec::with_capacity(args.len() + 9);
+
+        if options.supersedes_only {
+            effective_args.extend(SUPERSEDES_ONLY_ARGS.map(str::to_owned));
+        }
 
         // Conventional-commit scope pushdown: git skips commits whose message
         // never mentions "(scope)" at all. Coarse by design; `--all-match`
@@ -172,6 +190,153 @@ impl ProcessGitClient {
             commit.files_changed = files_by_hash.remove(&commit.hash).unwrap_or_default();
         }
         Ok(commits)
+    }
+
+    /// Drift counts for many `(since_commit_hash, path)` pairs in a single
+    /// `git log --name-only --no-renames -c` pass over HEAD.
+    ///
+    /// Replaces O(atoms * files) serial `git rev-list --count` spawns, which
+    /// take minutes on Windows and large lore corpora. Paths from
+    /// `--name-only` are always repository-relative regardless of cwd
+    /// (preserving #60). `-c` includes merge conflict resolutions so counts
+    /// align with `rev-list -- <path>` on merged histories (the residual
+    /// difference is git's TREESAME side-branch pruning on reverted merges,
+    /// acceptable for a drift threshold heuristic). Since-commits that are
+    /// unknown or ambiguous prefixes are omitted from the result.
+    fn count_commits_since_batch_impl(
+        &self,
+        queries: &[DriftQuery],
+    ) -> Result<HashMap<String, usize>> {
+        let mut counts = HashMap::new();
+        if queries.is_empty() {
+            return Ok(counts);
+        }
+
+        let wanted_paths: HashSet<&str> = queries.iter().map(|q| q.path.as_str()).collect();
+        let stdout = self.exec(&[
+            "log",
+            "--format=%x1E%H%x1F%P",
+            "--name-only",
+            "--no-renames",
+            "-c",
+            "HEAD",
+        ])?;
+
+        // Commits in log order, indexed so an ancestor walk marks a flat
+        // byte array instead of a set of hash strings.
+        let mut hashes: Vec<&str> = Vec::new();
+        let mut parents_by_commit: Vec<Vec<&str>> = Vec::new();
+        let mut commits_by_file: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut index_by_hash: HashMap<&str, usize> = HashMap::new();
+
+        for chunk in stdout.split(RECORD_SEP) {
+            if chunk.trim().is_empty() {
+                continue;
+            }
+            let (header, files) = match chunk.find('\n') {
+                Some(idx) => (&chunk[..idx], Some(&chunk[idx + 1..])),
+                None => (chunk, None),
+            };
+            let mut fields = header.trim().split(FIELD_SEP);
+            let hash = fields.next().unwrap_or("");
+            if hash.is_empty() {
+                continue;
+            }
+            let parents: Vec<&str> = fields
+                .next()
+                .unwrap_or("")
+                .split(' ')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect();
+
+            let index = *index_by_hash.entry(hash).or_insert_with(|| {
+                hashes.push(hash);
+                parents_by_commit.push(Vec::new());
+                hashes.len() - 1
+            });
+            parents_by_commit[index] = parents;
+
+            for raw_line in files.unwrap_or("").split('\n') {
+                let file_path = raw_line.trim();
+                if file_path.is_empty() || !wanted_paths.contains(file_path) {
+                    continue;
+                }
+                commits_by_file.entry(file_path).or_default().push(index);
+            }
+        }
+
+        let resolve_full_index = |input: &str| -> Option<usize> {
+            if let Some(&index) = index_by_hash.get(input) {
+                return Some(index);
+            }
+            let mut found: Option<usize> = None;
+            for (index, hash) in hashes.iter().enumerate() {
+                if hash.starts_with(input) {
+                    if found.is_some() {
+                        return None; // ambiguous prefix
+                    }
+                    found = Some(index);
+                }
+            }
+            found
+        };
+
+        let parent_indexes: Vec<Vec<usize>> = parents_by_commit
+            .iter()
+            .map(|parents| {
+                parents
+                    .iter()
+                    .filter_map(|p| index_by_hash.get(p).copied())
+                    .collect()
+            })
+            .collect();
+
+        // Group queries by since-commit so each ancestor walk runs once;
+        // memory stays O(history) however many atoms are queried.
+        let mut queries_by_since: Vec<(usize, Vec<&DriftQuery>)> = Vec::new();
+        let mut group_by_since: HashMap<usize, usize> = HashMap::new();
+        for query in queries {
+            let Some(since_index) = resolve_full_index(&query.since_commit_hash) else {
+                continue;
+            };
+            let group = *group_by_since.entry(since_index).or_insert_with(|| {
+                queries_by_since.push((since_index, Vec::new()));
+                queries_by_since.len() - 1
+            });
+            queries_by_since[group].1.push(query);
+        }
+
+        let mut is_ancestor = vec![false; hashes.len()];
+        for (since_index, group) in queries_by_since {
+            is_ancestor.fill(false);
+            let mut stack = vec![since_index];
+            while let Some(current) = stack.pop() {
+                if is_ancestor[current] {
+                    continue;
+                }
+                is_ancestor[current] = true;
+                for &parent in &parent_indexes[current] {
+                    if !is_ancestor[parent] {
+                        stack.push(parent);
+                    }
+                }
+            }
+
+            for query in group {
+                let count = commits_by_file
+                    .get(query.path.as_str())
+                    .map_or(0, |commits| {
+                        commits.iter().filter(|&&c| !is_ancestor[c]).count()
+                    });
+                counts.insert(
+                    drift_query_key(&query.since_commit_hash, &query.path),
+                    count,
+                );
+            }
+        }
+
+        Ok(counts)
     }
 
     /// Parse `git log --name-only --format=%x1E%H` output into a
@@ -381,6 +546,9 @@ impl GitClient for ProcessGitClient {
             Self::parse_log_output(&stdout)
         };
 
+        if options.skip_files_changed {
+            return Ok(commits);
+        }
         self.with_files_changed(commits, &effective_args, has_l_flag)
     }
 
@@ -466,6 +634,13 @@ impl GitClient for ProcessGitClient {
                 "git rev-list failed: unexpected count output {count:?}"
             ))
         })
+    }
+
+    fn count_commits_since_batch(
+        &self,
+        queries: &[DriftQuery],
+    ) -> Option<Result<HashMap<String, usize>>> {
+        Some(self.count_commits_since_batch_impl(queries))
     }
 
     fn resolve_ref(&self, reference: &str) -> Result<String> {

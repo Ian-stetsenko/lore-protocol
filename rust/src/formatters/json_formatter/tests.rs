@@ -10,6 +10,7 @@ use crate::test_support::atom;
 use crate::types::domain::{
     ConfidenceLevel, LoreAtom, ScopeRiskLevel, SupersessionStatus, TrailerKey,
 };
+use crate::types::output::OutputDetail;
 use crate::types::output::{
     CommitValidationResult, DoctorCheck, DoctorStatus, DoctorSummary, FormattableDoctorResult,
     FormattableQueryResult, FormattableStalenessResult, FormattableTraceResult,
@@ -51,6 +52,7 @@ fn query(
         },
         supersession_map,
         visible_trailers,
+        detail: OutputDetail::Full,
     }
 }
 
@@ -644,5 +646,109 @@ mod json_format_validity {
             output,
             "{\n  \"lore_version\": \"1.0\",\n  \"valid\": true,\n  \"summary\": {\n    \"errors\": 0,\n    \"warnings\": 0,\n    \"commits_checked\": 0\n  },\n  \"results\": []\n}"
         );
+    }
+}
+
+// ---- describe('JsonFormatter query detail') ---------------------------------
+
+mod query_detail {
+    use super::*;
+
+    fn detail_query(detail: OutputDetail) -> FormattableQueryResult {
+        let a = atom()
+            .body("Why we did it.")
+            .constraint(&["must hold"])
+            .confidence(ConfidenceLevel::High)
+            .build();
+        let mut data = query(
+            "constraints",
+            vec![a],
+            1,
+            1,
+            HashMap::new(),
+            VisibleTrailers::Only(vec![TrailerKey::Constraint]),
+        );
+        data.detail = detail;
+        data
+    }
+
+    #[test]
+    fn prints_full_detail_exactly_as_before_golden() {
+        let expected = r#"{
+  "lore_version": "1.0",
+  "command": "constraints",
+  "target": "src/auth.ts",
+  "target_type": "file",
+  "meta": {
+    "total_atoms": 1,
+    "filtered_atoms": 1,
+    "oldest": "2025-01-15T10:00:00.000Z",
+    "newest": "2025-01-15T10:00:00.000Z"
+  },
+  "results": [
+    {
+      "lore_id": "a1b2c3d4",
+      "commit": "abc1234567890",
+      "date": "2025-01-15T10:00:00.000Z",
+      "author": "alice@example.com",
+      "intent": "feat(auth): add login flow",
+      "body": "Why we did it.",
+      "trailers": {
+        "lore_id": "a1b2c3d4",
+        "constraint": [
+          "must hold"
+        ]
+      },
+      "files_changed": [
+        "src/auth.ts"
+      ],
+      "superseded": false,
+      "superseded_by": null
+    }
+  ]
+}"#;
+
+        assert_eq!(
+            formatter().format_query_result(&detail_query(OutputDetail::Full)),
+            expected
+        );
+    }
+
+    #[test]
+    fn compact_omits_exactly_commit_author_body_and_files_changed() {
+        let full = parse(&formatter().format_query_result(&detail_query(OutputDetail::Full)));
+        let compact = parse(&formatter().format_query_result(&detail_query(OutputDetail::Compact)));
+
+        let full_result = full["results"][0].as_object().unwrap();
+        let compact_result = compact["results"][0].as_object().unwrap();
+        let omitted: Vec<&str> = full_result
+            .keys()
+            .filter(|key| !compact_result.contains_key(*key))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(omitted, vec!["commit", "author", "body", "files_changed"]);
+        assert_eq!(compact_result["trailers"], full_result["trailers"]);
+        assert_eq!(compact_result["lore_id"], json!("a1b2c3d4"));
+        assert_eq!(
+            compact_result["intent"],
+            json!("feat(auth): add login flow")
+        );
+        assert_eq!(compact_result["superseded"], json!(false));
+        assert_eq!(compact_result["superseded_by"], Value::Null);
+    }
+
+    #[test]
+    fn compact_prints_one_line_and_adds_meta_compact() {
+        let output = formatter().format_query_result(&detail_query(OutputDetail::Compact));
+
+        assert!(!output.contains('\n'));
+        assert_eq!(parse(&output)["meta"]["compact"], json!(true));
+    }
+
+    #[test]
+    fn full_detail_has_no_meta_compact_key() {
+        let parsed = parse(&formatter().format_query_result(&detail_query(OutputDetail::Full)));
+
+        assert!(parsed["meta"].get("compact").is_none());
     }
 }

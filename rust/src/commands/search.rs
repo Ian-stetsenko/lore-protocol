@@ -7,7 +7,7 @@ use crate::interfaces::output_formatter::OutputFormatter;
 use crate::services::atom_repository::{AtomRepository, FindAllOptions};
 use crate::services::search_filter::SearchFilter;
 use crate::services::supersession_resolver::SupersessionResolver;
-use crate::types::output::{FormattableQueryResult, VisibleTrailers};
+use crate::types::output::{FormattableQueryResult, OutputDetail, VisibleTrailers};
 use crate::types::query::{QueryResult, ResultTargetType, SearchOptions};
 use crate::util::Result;
 
@@ -37,17 +37,32 @@ pub fn to_search_options(args: &SearchArgs) -> SearchOptions {
 pub fn run(args: &SearchArgs, deps: &SearchDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
     let options = to_search_options(args);
 
-    let atoms = deps.atom_repository.find_all(&FindAllOptions {
+    let all_atoms = deps.atom_repository.find_all(&FindAllOptions {
         since: options.since.clone(),
         until: options.until.clone(),
         max_commits: options.max_commits,
         ..FindAllOptions::default()
     })?;
 
-    let atoms = deps.search_filter.apply_filters(&atoms, &options);
+    // When date/commit bounds narrow the scan, supplement with the HEAD-wide
+    // superseding atoms so cross-file supersessions stay accurate.
+    let narrowed_fetch = present(&options.since).is_some()
+        || present(&options.until).is_some()
+        || options.max_commits.is_some_and(|m| m > 0);
+    let superseding_atoms = if narrowed_fetch {
+        Some(deps.atom_repository.find_superseding_atoms()?)
+    } else {
+        None
+    };
 
-    // Supersession on the full filtered set so every atom's status is known.
-    let supersession_map = deps.supersession_resolver.resolve(&atoms);
+    // Supersession BEFORE attribute filtering, so a superseding atom that
+    // does not match --text/--author/--scope/--has/--confidence still
+    // retires its target.
+    let supersession_map = deps
+        .supersession_resolver
+        .resolve_with(&all_atoms, superseding_atoms.as_deref().map(Vec::as_slice));
+
+    let atoms = deps.search_filter.apply_filters(&all_atoms, &options);
     let total_atoms = atoms.len();
 
     let mut display_atoms = if args.all {
@@ -74,6 +89,7 @@ pub fn run(args: &SearchArgs, deps: &SearchDeps<'_>, io: &mut Io<'_>) -> Result<
         result,
         supersession_map,
         visible_trailers: VisibleTrailers::All,
+        detail: OutputDetail::from_compact_flag(args.compact),
     };
     io.print(&deps.formatter.format_query_result(&formattable))?;
     Ok(EXIT_OK)
@@ -117,6 +133,92 @@ fn build_search_target_description(options: &SearchOptions) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::{Cli, Command};
+    use crate::formatters::json_formatter::JsonFormatter;
+    use crate::interfaces::git_client::{LogOptions, RawCommit};
+    use crate::services::trailer_parser::TrailerParser;
+    use crate::test_support::{raw_commit, MockGitClient};
+    use clap::Parser;
+    use serde_json::Value;
+
+    fn parse(args: &[&str]) -> SearchArgs {
+        let cli = Cli::try_parse_from(["lore", "search"].iter().chain(args)).expect("valid");
+        match cli.command {
+            Command::Search(a) => a,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn run_search(git: &MockGitClient, args: &[&str]) -> Value {
+        let parser = TrailerParser::new();
+        let repo = AtomRepository::new(git, &parser, Vec::new());
+        let resolver = SupersessionResolver::new();
+        let filter = SearchFilter::new();
+        let formatter = JsonFormatter::new();
+        let deps = SearchDeps {
+            atom_repository: &repo,
+            supersession_resolver: &resolver,
+            search_filter: &filter,
+            formatter: &formatter,
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut io = Io::new(&mut out, &mut err);
+        assert_eq!(run(&parse(args), &deps, &mut io).expect("search runs"), 0);
+        serde_json::from_slice(&out).expect("json output")
+    }
+
+    fn superseding_walks(git: &MockGitClient) -> usize {
+        git.log_calls()
+            .iter()
+            .filter(|(_, options)| *options == LogOptions::SUPERSEDING_ONLY)
+            .count()
+    }
+
+    fn commit(id: &str, subject: &str, extra: &str) -> RawCommit {
+        raw_commit()
+            .hash(&format!("hash-{id}"))
+            .subject(subject)
+            .trailers(&format!("Lore-id: {id}{extra}"))
+            .build()
+    }
+
+    #[test]
+    fn runs_the_superseding_atom_walk_for_a_fetch_narrowed_by_since_until_or_max_commits() {
+        for argv in [
+            vec!["--since", "2026-01-01"],
+            vec!["--until", "2026-12-31"],
+            vec!["--max-commits", "50"],
+        ] {
+            let git = MockGitClient::new();
+            run_search(&git, &argv);
+            assert_eq!(superseding_walks(&git), 1, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn skips_the_superseding_atom_walk_without_a_narrowing_option() {
+        for argv in [vec![], vec!["--confidence", "high"]] {
+            let git = MockGitClient::new();
+            run_search(&git, &argv);
+            assert_eq!(superseding_walks(&git), 0, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn a_superseder_that_fails_the_filters_still_retires_its_target() {
+        let git = MockGitClient::new();
+        git.set_log_result(vec![
+            commit("bbbb2222", "chore: replace", "\nSupersedes: aaaa1111"),
+            commit("aaaa1111", "feat: rotate keys", ""),
+        ]);
+
+        let hidden = run_search(&git, &["--text", "rotate"]);
+        let shown = run_search(&git, &["--text", "rotate", "--all"]);
+
+        assert_eq!(hidden["results"].as_array().map(Vec::len), Some(0));
+        assert_eq!(shown["results"][0]["superseded_by"], "bbbb2222");
+    }
 
     #[test]
     fn target_description_lists_active_filters_in_order() {

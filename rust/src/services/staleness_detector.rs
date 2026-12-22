@@ -8,13 +8,13 @@
 //!    `[until:YYYY-MM-DD]`.
 //! 5. Orphaned dependency: `Depends-on` references a superseded atom.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Duration, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use regex::Regex;
 
-use crate::interfaces::git_client::GitClient;
+use crate::interfaces::git_client::{drift_query_key, DriftQuery, GitClient};
 use crate::types::config::LoreConfig;
 use crate::types::domain::{ConfidenceLevel, LoreAtom, SupersessionStatus};
 use crate::types::output::{StaleAtomReport, StaleReason, StaleSignal};
@@ -39,7 +39,14 @@ const FALLBACK_MAX_AGE_MS: i64 = 6 * 30 * MS_PER_DAY;
 pub struct StaleOverrides {
     pub older_than: Option<String>,
     pub drift_threshold: Option<usize>,
+    /// When non-empty, restricts expensive checks (the git drift scan) to
+    /// the signals the caller actually requested.
+    pub signals: Vec<StaleSignal>,
 }
+
+/// Drift counts precomputed in one batched git pass, keyed by
+/// [`drift_query_key`]; `None` means count per file.
+type BatchDriftCounts = Option<HashMap<String, usize>>;
 
 /// The effective thresholds for one analysis.
 struct StaleThresholds<'t> {
@@ -88,13 +95,27 @@ impl<'a> StalenessDetector<'a> {
         now: DateTime<Utc>,
     ) -> Vec<StaleAtomReport> {
         let thresholds = self.resolve_thresholds(overrides);
+        let should_check_drift =
+            overrides.signals.is_empty() || overrides.signals.contains(&StaleSignal::Drift);
+        let batch_drift_counts = if should_check_drift {
+            self.batch_drift_counts(atoms)
+        } else {
+            None
+        };
         let mut reports = Vec::new();
 
         for atom in atoms {
             let mut reasons: Vec<StaleReason> = Vec::new();
 
             Self::check_age(atom, now, thresholds.older_than, &mut reasons);
-            self.check_drift(atom, thresholds.drift_threshold, &mut reasons);
+            if should_check_drift {
+                self.check_drift(
+                    atom,
+                    thresholds.drift_threshold,
+                    &mut reasons,
+                    batch_drift_counts.as_ref(),
+                );
+            }
             Self::check_low_confidence(atom, &mut reasons);
             Self::check_expired_hints(atom, now, &mut reasons);
             Self::check_orphaned_dependency(atom, supersession_map, &mut reasons);
@@ -144,12 +165,53 @@ impl<'a> StalenessDetector<'a> {
         }
     }
 
+    /// Precompute every drift count in one bulk git pass when the client
+    /// supports it, avoiding O(atoms * files) serial `rev-list --count`
+    /// spawns. A failed batch falls back to per-file counts rather than
+    /// silently dropping drift.
+    fn batch_drift_counts(&self, atoms: &[LoreAtom]) -> BatchDriftCounts {
+        let mut seen_keys: HashSet<String> = HashSet::new();
+        let queries: Vec<DriftQuery> = atoms
+            .iter()
+            .flat_map(|atom| {
+                atom.files_changed.iter().map(|file_path| DriftQuery {
+                    path: file_path.clone(),
+                    since_commit_hash: atom.commit_hash.clone(),
+                })
+            })
+            .filter(|query| {
+                seen_keys.insert(drift_query_key(&query.since_commit_hash, &query.path))
+            })
+            .collect();
+        if queries.is_empty() {
+            // No files at all: neither path has anything to count.
+            return None;
+        }
+        self.git.count_commits_since_batch(&queries)?.ok()
+    }
+
     /// Drift is the number of commits to a file since the atom's commit.
-    /// Git errors (deleted or renamed files) skip that file silently.
-    fn check_drift(&self, atom: &LoreAtom, threshold: usize, reasons: &mut Vec<StaleReason>) {
+    /// With batched counts, a missing entry (commit not reachable from HEAD)
+    /// means no drift; per file, git errors (deleted or renamed files) skip
+    /// that file silently.
+    fn check_drift(
+        &self,
+        atom: &LoreAtom,
+        threshold: usize,
+        reasons: &mut Vec<StaleReason>,
+        batch_drift_counts: Option<&HashMap<String, usize>>,
+    ) {
         for file_path in &atom.files_changed {
-            let Ok(commits_since) = self.git.count_commits_since(file_path, &atom.commit_hash)
-            else {
+            let commits_since = match batch_drift_counts {
+                Some(counts) => counts
+                    .get(&drift_query_key(&atom.commit_hash, file_path))
+                    .copied(),
+                None => self
+                    .git
+                    .count_commits_since(file_path, &atom.commit_hash)
+                    .ok(),
+            };
+            let Some(commits_since) = commits_since else {
                 continue;
             };
             if commits_since > threshold {

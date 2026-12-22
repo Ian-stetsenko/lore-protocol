@@ -796,6 +796,7 @@ mod threshold_overrides {
         StaleOverrides {
             older_than: older_than.map(str::to_owned),
             drift_threshold,
+            ..StaleOverrides::default()
         }
     }
 
@@ -928,4 +929,126 @@ fn non_ascii_digit_config_durations_fall_back_to_six_months() {
     );
 
     assert_eq!(result.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// describe('batch drift and signal filtering')
+// ---------------------------------------------------------------------------
+mod batch_drift_and_signal_filtering {
+    use super::*;
+    use crate::interfaces::git_client::drift_query_key;
+
+    #[test]
+    fn should_batch_once_with_deduplicated_queries_and_skip_per_file_counts() {
+        let git = MockGitClient::new();
+        git.set_count_commits_since_batch(|_| {
+            Ok(HashMap::from([
+                (drift_query_key("hash-1", "src/a.ts"), 25),
+                (drift_query_key("hash-1", "src/b.ts"), 2),
+            ]))
+        });
+        let config = LoreConfig::default();
+        let detector = StalenessDetector::new(&git, &config);
+        let atom1 = make_atom()
+            .id("aaaa1111")
+            .hash("hash-1")
+            .at(now())
+            .files(&["src/a.ts", "src/b.ts"])
+            .build();
+        let atom2 = make_atom()
+            .id("bbbb2222")
+            .hash("hash-1")
+            .at(now())
+            .files(&["src/a.ts"])
+            .build();
+
+        let result = detector.analyze(&[atom1, atom2], &no_supersession());
+
+        let batches = git.count_commits_since_batch_calls();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].len(), 2);
+        assert!(git.count_commits_since_calls().is_empty());
+        assert_eq!(result.len(), 2);
+        assert!(result[0].reasons[0]
+            .description
+            .contains("src/a.ts has 25 commits"));
+    }
+
+    #[test]
+    fn should_skip_all_git_drift_work_when_signals_exclude_drift() {
+        let git = MockGitClient::new();
+        git.set_count_commits_since_batch(|_| Ok(HashMap::new()));
+        let config = LoreConfig::default();
+        let detector = StalenessDetector::new(&git, &config);
+        let a = make_atom()
+            .at(now())
+            .confidence(ConfidenceLevel::Low)
+            .files(&["src/a.ts"])
+            .build();
+
+        let result = detector.analyze_with(
+            &[a],
+            &no_supersession(),
+            &StaleOverrides {
+                signals: vec![StaleSignal::LowConfidence],
+                ..StaleOverrides::default()
+            },
+        );
+
+        assert!(git.count_commits_since_batch_calls().is_empty());
+        assert!(git.count_commits_since_calls().is_empty());
+        assert_eq!(result.len(), 1);
+        let signals: Vec<StaleSignal> = result[0].reasons.iter().map(|r| r.signal).collect();
+        assert_eq!(signals, vec![StaleSignal::LowConfidence]);
+    }
+
+    #[test]
+    fn should_fall_back_to_per_file_counts_when_the_batch_fails() {
+        let git = MockGitClient::new();
+        git.set_count_commits_since_batch(|_| Err(LoreError::git("git log failed")));
+        git.set_count_commits_since(|_, _| Ok(25));
+        let config = LoreConfig::default();
+        let detector = StalenessDetector::new(&git, &config);
+        let a = make_atom().at(now()).files(&["src/a.ts"]).build();
+
+        let result = detector.analyze(&[a], &no_supersession());
+
+        assert_eq!(
+            git.count_commits_since_calls(),
+            vec![("src/a.ts".to_owned(), "abc12345".to_owned())]
+        );
+        assert_eq!(result.len(), 1);
+        assert!(result[0].reasons[0]
+            .description
+            .contains("src/a.ts has 25 commits"));
+    }
+
+    #[test]
+    fn should_report_no_drift_when_both_the_batch_and_the_per_file_counts_fail() {
+        let git = MockGitClient::new();
+        git.set_count_commits_since_batch(|_| Err(LoreError::git("git log failed")));
+        git.set_count_commits_since(|_, _| Err(LoreError::git("file not found")));
+        let config = LoreConfig::default();
+        let detector = StalenessDetector::new(&git, &config);
+        let a = make_atom().at(now()).files(&["src/a.ts"]).build();
+
+        let result = detector.analyze(&[a], &no_supersession());
+
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn a_since_commit_missing_from_the_batch_means_no_drift_without_a_fallback() {
+        let git = MockGitClient::new();
+        git.set_count_commits_since_batch(|_| Ok(HashMap::new()));
+        git.set_count_commits_since(|_, _| Ok(99));
+        let config = LoreConfig::default();
+        let detector = StalenessDetector::new(&git, &config);
+        let a = make_atom().at(now()).files(&["src/a.ts"]).build();
+
+        let result = detector.analyze(&[a], &no_supersession());
+
+        assert!(result.is_empty());
+        assert!(git.count_commits_since_calls().is_empty());
+    }
 }

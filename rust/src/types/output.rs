@@ -23,11 +23,32 @@ impl VisibleTrailers {
     }
 }
 
+/// How much of each atom a query result shows. `Compact` drops the commit
+/// hash, author, body and changed files, keeping the intent and trailers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputDetail {
+    #[default]
+    Full,
+    Compact,
+}
+
+impl OutputDetail {
+    /// Map the parsed `--compact` flag to a detail level.
+    pub fn from_compact_flag(compact: bool) -> Self {
+        if compact {
+            OutputDetail::Compact
+        } else {
+            OutputDetail::Full
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormattableQueryResult {
     pub result: QueryResult,
     pub supersession_map: HashMap<String, SupersessionStatus>,
     pub visible_trailers: VisibleTrailers,
+    pub detail: OutputDetail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

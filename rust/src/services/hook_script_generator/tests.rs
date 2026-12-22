@@ -34,25 +34,13 @@ fn reads_commit_message_from_first_argument() {
 }
 
 #[test]
-fn validates_via_commit_msg_file_with_strict_when_enforce_is_true() {
-    let config = HooksConfig {
-        enforce: true,
-        ..hooks()
-    };
-    let script = generate(&config);
+fn validates_via_commit_msg_file_without_strict_validate_reads_validation_strict_itself() {
+    let script = generate(&hooks());
+    let lines: Vec<&str> = script.lines().collect();
 
-    assert!(script.contains("lore validate --commit-msg-file \"$COMMIT_MSG_FILE\" --strict"));
-}
-
-#[test]
-fn validates_via_commit_msg_file_without_strict_when_enforce_is_false() {
-    let config = HooksConfig {
-        enforce: false,
-        ..hooks()
-    };
-    let script = generate(&config);
-
-    assert!(script.contains("lore validate --commit-msg-file \"$COMMIT_MSG_FILE\""));
+    assert!(lines.contains(&"  lore validate --commit-msg-file \"$COMMIT_MSG_FILE\""));
+    assert!(lines
+        .contains(&"  npx --yes lore-protocol validate --commit-msg-file \"$COMMIT_MSG_FILE\""));
     assert!(!script.contains("--strict"));
 }
 
@@ -180,9 +168,9 @@ fn default_config_script_is_identical_to_the_typescript_output() {
         "\n",
         "# Run Lore protocol validation against the commit message file\n",
         "if command -v lore &> /dev/null; then\n",
-        "  lore validate --commit-msg-file \"$COMMIT_MSG_FILE\" --strict\n",
+        "  lore validate --commit-msg-file \"$COMMIT_MSG_FILE\"\n",
         "else\n",
-        "  npx --yes lore-protocol validate --commit-msg-file \"$COMMIT_MSG_FILE\" --strict\n",
+        "  npx --yes lore-protocol validate --commit-msg-file \"$COMMIT_MSG_FILE\"\n",
         "fi\n",
     );
     assert_eq!(script, expected);

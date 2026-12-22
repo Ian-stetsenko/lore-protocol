@@ -418,6 +418,47 @@ mod validate {
         assert_eq!(required_issues[0].severity, Severity::Error);
     }
 
+    fn length_and_count_input(body: Option<String>) -> CommitInput {
+        CommitInput {
+            intent: "x".repeat(LoreConfig::default().validation.intent_max_length + 1),
+            body,
+            trailers: Some(CommitInputTrailers {
+                constraint: strings(&["a", "b", "c", "d", "e", "f"]),
+                ..CommitInputTrailers::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn upgrades_every_warning_to_an_error_in_strict_mode_as_the_commit_msg_hook_does() {
+        let f = Fixture::with_config(required(&[], true));
+        let long_body = (1..=60)
+            .map(|i| format!("Line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let issues = f
+            .builder()
+            .validate(&length_and_count_input(Some(long_body)));
+
+        for rule in ["intent-length", "message-length", "trailer-count"] {
+            assert!(find(&issues, rule).is_some(), "{rule} missing: {issues:?}");
+        }
+        assert!(issues.iter().all(|i| i.severity == Severity::Error));
+    }
+
+    #[test]
+    fn keeps_length_and_count_issues_as_warnings_when_strict_is_off() {
+        let f = Fixture::new();
+
+        let issues = f.builder().validate(&length_and_count_input(None));
+
+        for rule in ["intent-length", "trailer-count"] {
+            let issue = find(&issues, rule).unwrap_or_else(|| panic!("{rule} missing"));
+            assert_eq!(issue.severity, Severity::Warning, "{rule}");
+        }
+    }
+
     #[test]
     fn should_warn_when_message_exceeds_max_lines() {
         let f = Fixture::new();

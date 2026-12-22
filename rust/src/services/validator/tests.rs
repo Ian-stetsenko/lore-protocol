@@ -445,6 +445,100 @@ mod rule_7_message_line_count {
         assert!(find(&results[0], "message-length").is_none());
     }
 
+    fn max_lines(max_message_lines: usize) -> Harness {
+        Harness::with_config(LoreConfig {
+            validation: ValidationConfig {
+                max_message_lines,
+                ..ValidationConfig::default()
+            },
+            ..LoreConfig::default()
+        })
+    }
+
+    fn numbered(prefix: &str, count: usize) -> Vec<String> {
+        (1..=count).map(|i| format!("{prefix}{i}")).collect()
+    }
+
+    #[test]
+    fn should_not_double_count_trailers_when_body_already_includes_them_git_b_format() {
+        let h = Harness::new();
+        let mut trailer_lines = vec!["Lore-id: a1b2c3d4".to_owned()];
+        trailer_lines.extend(numbered("Constraint: c", 5));
+        trailer_lines.extend((1..=5).map(|i| format!("Rejected: r{i} | reason")));
+        trailer_lines.extend(
+            [
+                "Confidence: high",
+                "Scope-risk: narrow",
+                "Reversibility: clean",
+            ]
+            .map(str::to_owned),
+        );
+        let trailers = trailer_lines.join("\n");
+
+        // 1 subject + 1 blank + 33 body lines + 1 blank + 14 trailer lines = 50
+        let at_limit = raw_commit()
+            .body(&format!(
+                "{}\n\n{trailers}",
+                numbered("Body ", 33).join("\n")
+            ))
+            .trailers(&trailers)
+            .build();
+        assert!(find(&h.validate(&[at_limit])[0], "message-length").is_none());
+
+        // 1 subject + 1 blank + 34 body lines + 1 blank + 14 trailer lines = 51
+        let over_limit = raw_commit()
+            .body(&format!(
+                "{}\n\n{trailers}",
+                numbered("Body ", 34).join("\n")
+            ))
+            .trailers(&trailers)
+            .build();
+        let results = h.validate(&[over_limit]);
+        let issue = find(&results[0], "message-length").expect("message-length issue");
+        assert_eq!(issue.message, "Message exceeds 50 lines (got 51)");
+    }
+
+    #[test]
+    fn should_count_a_trailers_only_body_once() {
+        let h = max_lines(16);
+        let mut lines = vec!["Lore-id: a1b2c3d4".to_owned()];
+        lines.extend(numbered("Tested: check ", 13));
+        let trailers = lines.join("\n");
+
+        // 1 subject + 1 blank + 14 trailer lines = 16
+        let results = h.validate(&[raw_commit().body(&trailers).trailers(&trailers).build()]);
+
+        assert!(find(&results[0], "message-length").is_none());
+    }
+
+    #[test]
+    fn should_count_physical_lines_when_body_contains_a_folded_multi_line_trailer() {
+        let h = max_lines(6);
+
+        // 1 subject + 1 blank + 1 body + 1 blank + 3 physical trailer lines = 7
+        let results = h.validate(&[raw_commit()
+            .body("Summary.\n\nLore-id: a1b2c3d4\nConstraint: first part\n  second part")
+            .trailers("Lore-id: a1b2c3d4\nConstraint: first part second part")
+            .build()]);
+
+        let issue = find(&results[0], "message-length").expect("message-length issue");
+        assert_eq!(issue.message, "Message exceeds 6 lines (got 7)");
+    }
+
+    #[test]
+    fn should_still_count_separate_trailers_when_narrative_body_ends_with_key_value_text() {
+        let h = max_lines(5);
+
+        // 1 subject + 1 blank + 2 body lines + 1 blank + 1 trailer = 6
+        let results = h.validate(&[raw_commit()
+            .body("Summary.\nNote: unrelated key-value line")
+            .trailers("Lore-id: a1b2c3d4")
+            .build()]);
+
+        let issue = find(&results[0], "message-length").expect("message-length issue");
+        assert_eq!(issue.message, "Message exceeds 5 lines (got 6)");
+    }
+
     // Rust-only coverage: blocks are tested for content with JS `trim`.
     #[test]
     fn counts_blocks_whose_content_is_only_js_whitespace_as_empty() {

@@ -96,7 +96,8 @@ fn accepts_a_positional_path_and_routes_through_find_by_target() {
 
     let out = h.run(&["src/main.ts"]);
 
-    assert_eq!(h.git.log_call_count(), 1);
+    // The atom query plus the HEAD-wide superseding-atom walk.
+    assert_eq!(h.git.log_call_count(), 2);
     assert_eq!(h.path_queries(), 1);
     let (args, options) = h.first_log_args();
     assert_eq!(args, vec!["--", "src/main.ts"]);
@@ -197,4 +198,64 @@ fn shows_superseded_atoms_with_their_status() {
     assert_eq!(ids(&out), vec!["bbbb0002", "aaaa0001"]);
     assert_eq!(out["results"][1]["superseded"], Value::Bool(true));
     assert_eq!(out["results"][1]["superseded_by"], "bbbb0002");
+}
+
+impl Harness {
+    fn superseding_walks(&self) -> usize {
+        self.git
+            .log_calls()
+            .iter()
+            .filter(|(_, options)| *options == LogOptions::SUPERSEDING_ONLY)
+            .count()
+    }
+}
+
+#[test]
+fn runs_the_superseding_atom_walk_for_a_query_narrowed_by_a_path_since_or_max_commits() {
+    for argv in [
+        vec!["src/main.ts"],
+        vec!["--since", "2026-01-01"],
+        vec!["--max-commits", "50"],
+    ] {
+        let mut h = Harness::new(Vec::new(), Vec::new());
+        h.run(&argv);
+        assert_eq!(h.superseding_walks(), 1, "{argv:?}");
+    }
+}
+
+#[test]
+fn skips_the_superseding_atom_walk_without_a_narrowing_option() {
+    for argv in [vec![], vec!["--limit", "1"]] {
+        let mut h = Harness::new(Vec::new(), Vec::new());
+        h.run(&argv);
+        assert_eq!(h.superseding_walks(), 0, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_cross_file_superseder_outside_the_path_marks_the_path_atom_superseded() {
+    let path_atom = commit("aaaa0003", "src/main.ts");
+    let superseder = raw_commit()
+        .hash(&format!("bbbb0003{}", "0".repeat(32)))
+        .trailers("Lore-id: bbbb0003\nSupersedes: aaaa0003")
+        .files(&["src/other.ts"])
+        .build();
+    let mut h = Harness::new(vec![superseder, path_atom.clone()], vec![path_atom]);
+
+    let out = h.run(&["src/main.ts"]);
+
+    assert_eq!(ids(&out), vec!["aaaa0003"]);
+    assert_eq!(out["results"][0]["superseded"], true);
+    assert_eq!(out["results"][0]["superseded_by"], "bbbb0003");
+}
+
+#[test]
+fn compact_drops_the_heavy_fields_in_json() {
+    let matching = commit("aaaa0004", "src/main.ts");
+    let mut h = Harness::new(vec![matching], Vec::new());
+
+    let out = h.run(&["--compact"]);
+
+    assert_eq!(out["meta"]["compact"], true);
+    assert!(out["results"][0].get("files_changed").is_none());
 }

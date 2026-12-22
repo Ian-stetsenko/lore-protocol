@@ -251,6 +251,12 @@ impl LoreTrailers {
         }
     }
 
+    /// Whether at least one of `keys` carries a value (custom trailers never
+    /// count).
+    pub fn has_any_value(&self, keys: &[TrailerKey]) -> bool {
+        keys.iter().any(|&key| self.has_value(key))
+    }
+
     /// Whether a trailer named `key` (known or custom) carries a value.
     pub fn has_named(&self, key: &str) -> bool {
         match TrailerKey::parse(key) {
@@ -363,5 +369,8 @@ mod tests {
         assert_eq!(t.enum_value(TrailerKey::Constraint), None);
         assert!(t.has_named("Constraint"));
         assert!(!t.has_named("Ticket"));
+        assert!(t.has_any_value(&[TrailerKey::Rejected, TrailerKey::Constraint]));
+        assert!(!t.has_any_value(&[TrailerKey::Rejected, TrailerKey::NotTested]));
+        assert!(!t.has_any_value(&[]));
     }
 }

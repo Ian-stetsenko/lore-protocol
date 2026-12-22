@@ -78,7 +78,6 @@ pub struct CliConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HooksConfig {
-    pub enforce: bool,
     pub allow_fixup: bool,
     pub skip_authors: Vec<String>,
     pub skip_patterns: Vec<String>,
@@ -109,7 +108,6 @@ impl Default for LoreConfig {
             follow: FollowConfig { max_depth: 3 },
             cli: CliConfig { update_check: true },
             hooks: HooksConfig {
-                enforce: true,
                 allow_fixup: true,
                 skip_authors: Vec::new(),
                 skip_patterns: vec!["^Merge ".to_owned()],
@@ -186,7 +184,6 @@ max_depth = 3
 update_check = true
 
 [hooks]
-enforce = true
 allow_fixup = true
 skip_authors = []
 skip_patterns = ["^Merge "]
@@ -207,7 +204,6 @@ mod tests {
         assert_eq!(c.output.default_format, OutputFormat::Text);
         assert_eq!(c.follow.max_depth, 3);
         assert!(c.cli.update_check);
-        assert!(c.hooks.enforce);
         assert!(c.hooks.allow_fixup);
         assert_eq!(c.hooks.skip_patterns, vec!["^Merge "]);
     }

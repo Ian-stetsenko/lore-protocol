@@ -9,8 +9,10 @@
 //! - Range modes (positional range, `--from`, `--last`, default): 1 on errors,
 //!   2 on warnings only, 0 when clean.
 //! - Hook mode (`--commit-msg-file`): 1 on errors, 0 otherwise. Warnings are
-//!   advisory so they never block a commit; `--strict` upgrades them to
-//!   errors (which `[hooks] enforce = true` does).
+//!   advisory so they never block a commit, unless `--strict` is passed or
+//!   `[validation] strict = true` is configured. Reading the config here
+//!   keeps the hook in step with `lore commit`, which blocks on warnings
+//!   under the same switch (#112).
 
 use std::fs;
 
@@ -29,7 +31,7 @@ use crate::types::output::{
 use crate::util::constants::{
     EXIT_CODE_SUCCESS, EXIT_CODE_VALIDATION_ERROR, EXIT_CODE_VALIDATION_WARNINGS,
 };
-use crate::util::js_text::js_trim;
+use crate::util::js_text::{js_trim, js_trim_end, strip_line_end_carriage_returns};
 use crate::util::{LoreError, Result};
 
 pub struct ValidateDeps<'a> {
@@ -37,6 +39,8 @@ pub struct ValidateDeps<'a> {
     pub git_client: &'a dyn GitClient,
     pub trailer_parser: &'a TrailerParser,
     pub formatter: &'a dyn OutputFormatter,
+    /// `[validation] strict`: in hook mode, acts as if `--strict` were passed.
+    pub config_strict: bool,
 }
 
 pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
@@ -46,15 +50,13 @@ pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Res
             // Hook mode: validate a commit message file before the commit exists
             let content = fs::read_to_string(path)?;
             let trailer_block = deps.trailer_parser.extract_trailer_block(&content);
-            // Trimmed like GitClient's %s, so a CRLF file's trailing \r is not
-            // counted; JS `trim`, so a leading byte-order mark goes too.
-            let subject = js_trim(content.split('\n').next().unwrap_or("")).to_owned();
+            let (subject, body) = split_commit_message(&content);
             vec![RawCommit {
                 hash: "(pending)".to_owned(),
                 date: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
                 author: String::new(),
                 subject,
-                body: content,
+                body,
                 trailers: trailer_block,
                 files_changed: Vec::new(),
             }]
@@ -66,8 +68,9 @@ pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Res
 
     let mut results = deps.validator.validate(&raw_commits)?;
 
-    // Strict mode: every warning becomes an error
-    if args.strict {
+    // Strict mode: every warning becomes an error. Hook mode also honours
+    // `[validation] strict`, so the hook agrees with `lore commit`.
+    if args.strict || (is_hook_mode && deps.config_strict) {
         results = results.into_iter().map(upgrade_warnings).collect();
     }
 
@@ -99,6 +102,26 @@ pub fn run(args: &ValidateArgs, deps: &ValidateDeps<'_>, io: &mut Io<'_>) -> Res
         total_warnings,
         is_hook_mode,
     ))
+}
+
+/// Split a commit message file the way GitClient's `%s` / `%b` split a
+/// commit: line 0 is the subject (trimmed like `%s`, so a CRLF file's
+/// trailing `\r` is not counted; JS `trim`, so a leading byte-order mark goes
+/// too), and the lines after the separator blank line form the body,
+/// keeping any trailing trailer block so the validator counts the message's
+/// real lines once. Carriage returns before a line break and trailing
+/// whitespace are dropped first.
+fn split_commit_message(content: &str) -> (String, String) {
+    let normalized = strip_line_end_carriage_returns(content);
+    let normalized = js_trim_end(&normalized);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let subject = js_trim(lines.first().copied().unwrap_or("")).to_owned();
+    let rest = lines.get(1..).unwrap_or_default();
+    let body_lines = match rest.first() {
+        Some(&"") => &rest[1..],
+        _ => rest,
+    };
+    (subject, body_lines.join("\n"))
 }
 
 /// Maps the (post-`--strict`) issue counts to a process exit code. Hook mode

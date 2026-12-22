@@ -246,7 +246,7 @@ default_format = 3
 update_check = 0
 
 [hooks]
-enforce = false
+allow_fixup = "no"
 skip_patterns = "^Merge "
 "#,
         );
@@ -269,7 +269,7 @@ skip_patterns = "^Merge "
         );
         assert_eq!(config.output.default_format, OutputFormat::Text);
         assert_eq!(config.cli.update_check, defaults.cli.update_check);
-        assert!(!config.hooks.enforce);
+        assert_eq!(config.hooks.allow_fixup, defaults.hooks.allow_fixup);
         assert_eq!(config.hooks.skip_patterns, defaults.hooks.skip_patterns);
     }
 
@@ -310,7 +310,7 @@ skip_patterns = ["^Merge ", "^Revert "]
         let config = loader().load_from_file(&config_path).unwrap();
 
         assert!(!config.cli.update_check);
-        assert!(!config.hooks.enforce);
+        // `[hooks] enforce` was removed (#112): an old config still loads.
         assert!(!config.hooks.allow_fixup);
         assert_eq!(config.hooks.skip_authors, strings(&["bot@example.com"]));
         assert_eq!(

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::interfaces::hook_installer::{
-    HookInstallResult, HookInstaller, HookScriptGenerator, HookUninstallResult,
+    HookInstallResult, HookInstaller, HookScriptGenerator, HookStatus, HookUninstallResult,
 };
 use crate::types::config::HooksConfig;
 use crate::util::Result;
@@ -56,9 +56,12 @@ impl<'a> FsHookInstaller<'a> {
         PathBuf::from(backup)
     }
 
+    fn generate_script(&self) -> String {
+        self.generator.generate_commit_msg_hook(self.hooks_config)
+    }
+
     fn write_hook(&self, hook_path: &Path) -> Result<()> {
-        let script = self.generator.generate_commit_msg_hook(self.hooks_config);
-        fs::write(hook_path, script)?;
+        fs::write(hook_path, self.generate_script())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -165,6 +168,22 @@ impl HookInstaller for FsHookInstaller<'_> {
             hook_path,
             not_lore_hook: false,
         })
+    }
+
+    fn inspect(&self, repo_root: &Path) -> HookStatus {
+        // Any read failure counts as no hook. Invalid UTF-8 is decoded
+        // lossily, as Node's `readFile(..., 'utf-8')` does.
+        let Ok(bytes) = fs::read(Self::hook_path(repo_root)) else {
+            return HookStatus::Absent;
+        };
+        let content = String::from_utf8_lossy(&bytes);
+        if !Self::is_lore_hook(&content) {
+            HookStatus::Foreign
+        } else if content == self.generate_script() {
+            HookStatus::Current
+        } else {
+            HookStatus::Stale
+        }
     }
 }
 

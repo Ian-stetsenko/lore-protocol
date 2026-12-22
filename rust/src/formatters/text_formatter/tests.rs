@@ -7,6 +7,7 @@ use super::TextFormatter;
 use crate::interfaces::output_formatter::{ErrorMessage, OutputFormatter};
 use crate::test_support::atom;
 use crate::types::domain::{ConfidenceLevel, LoreAtom, SupersessionStatus, TrailerKey};
+use crate::types::output::OutputDetail;
 use crate::types::output::{
     CommitValidationResult, DoctorCheck, DoctorStatus, DoctorSummary, FormattableDoctorResult,
     FormattableQueryResult, FormattableStalenessResult, FormattableTraceResult,
@@ -48,6 +49,7 @@ fn query(
         },
         supersession_map,
         visible_trailers,
+        detail: OutputDetail::Full,
     }
 }
 
@@ -908,5 +910,44 @@ mod color_support {
             colored().format_doctor_result(&doctor),
             "\x1b[32mOK\x1b[39m  a: fine\n  \x1b[2mdetail\x1b[22m\n\x1b[34mINFO\x1b[39m  b: fyi\n\n\x1b[34m1 info\x1b[39m"
         );
+    }
+}
+
+// ---- describe('TextFormatter query detail') ---------------------------------
+
+mod query_detail {
+    use super::*;
+
+    fn detail_query(detail: OutputDetail) -> FormattableQueryResult {
+        let a = atom()
+            .intent("fix(auth): reject expired tokens")
+            .body("Long body text.")
+            .build();
+        let mut data = query(
+            "context",
+            vec![a],
+            1,
+            1,
+            HashMap::new(),
+            VisibleTrailers::All,
+        );
+        data.detail = detail;
+        data
+    }
+
+    #[test]
+    fn compact_prints_the_intent_instead_of_the_body() {
+        let output = formatter().format_query_result(&detail_query(OutputDetail::Compact));
+
+        assert!(output.contains("fix(auth): reject expired tokens"));
+        assert!(!output.contains("Long body text."));
+    }
+
+    #[test]
+    fn full_prints_the_body() {
+        let output = formatter().format_query_result(&detail_query(OutputDetail::Full));
+
+        assert!(output.contains("Long body text."));
+        assert!(!output.contains("fix(auth): reject expired tokens"));
     }
 }

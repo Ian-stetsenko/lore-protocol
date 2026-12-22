@@ -14,7 +14,8 @@ mod option_parsers;
 
 pub use option_parsers::{
     parse_duration_option, parse_file_path, parse_js_int_count, parse_non_negative_int,
-    parse_positive_int, InvalidOptionValue,
+    parse_positive_int, parse_reference_trailer_keys, parse_selectable_trailer_keys,
+    InvalidOptionValue, TrailerKeyList, SELECTABLE_TRAILER_KEYS,
 };
 
 #[derive(Parser, Debug, Clone)]
@@ -61,7 +62,7 @@ pub enum Command {
     Init,
 
     /// Full lore summary for a code region
-    Context(PathQueryArgs),
+    Context(ContextArgs),
 
     /// Active constraints for a code region
     Constraints(PathQueryArgs),
@@ -134,19 +135,38 @@ pub struct PathQueryArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan (supersession may be incomplete)
+    /// Maximum git commits to scan
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
 
     /// Only consider commits after this date
     #[arg(long, value_name = "date")]
     pub since: Option<String>,
+
+    /// JSON: omit commit, author, body and files_changed, on one line; text: intent instead of body
+    #[arg(long)]
+    pub compact: bool,
+}
+
+/// `lore context`: the path-query options plus `--only`.
+#[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextArgs {
+    /// Show only these Lore trailers, comma-separated (e.g. constraint,rejected,directive); custom trailers are still shown
+    #[arg(long, value_name = "keys", value_parser = parse_selectable_trailer_keys)]
+    pub only: Option<TrailerKeyList>,
+
+    #[command(flatten)]
+    pub query: PathQueryArgs,
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
 pub struct WhyArgs {
     /// file:line or file:line-line
     pub target: String,
+
+    /// JSON: omit commit, author, body and files_changed, on one line; text: intent instead of body
+    #[arg(long)]
+    pub compact: bool,
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -195,9 +215,13 @@ pub struct SearchArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan (supersession may be incomplete)
+    /// Maximum git commits to scan
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
+
+    /// JSON: omit commit, author, body and files_changed, on one line; text: intent instead of body
+    #[arg(long)]
+    pub compact: bool,
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -210,13 +234,17 @@ pub struct LogArgs {
     #[arg(long, value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub limit: Option<usize>,
 
-    /// Maximum git commits to scan (supersession may be incomplete)
+    /// Maximum git commits to scan
     #[arg(long = "max-commits", value_name = "n", value_parser = parse_positive_int, allow_hyphen_values = true)]
     pub max_commits: Option<usize>,
 
     /// Only consider commits after this date
     #[arg(long, value_name = "date")]
     pub since: Option<String>,
+
+    /// JSON: omit commit, author, body and files_changed, on one line; text: intent instead of body
+    #[arg(long)]
+    pub compact: bool,
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -262,6 +290,10 @@ pub struct TraceArgs {
         allow_hyphen_values = true
     )]
     pub max_depth: usize,
+
+    /// Follow only these relationships, comma-separated: supersedes, depends-on, related
+    #[arg(long, value_name = "relationships", value_parser = parse_reference_trailer_keys)]
+    pub only: Option<TrailerKeyList>,
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -501,7 +533,7 @@ mod tests {
         ] {
             let cli = parse(&[name, "--scope", "auth"]);
             let args = match cli.command {
-                Command::Context(a)
+                Command::Context(ContextArgs { query: a, .. })
                 | Command::Constraints(a)
                 | Command::Rejected(a)
                 | Command::Directives(a)
@@ -511,6 +543,46 @@ mod tests {
             assert_eq!(args.target, None, "{name}");
             assert_eq!(args.scope.as_deref(), Some("auth"), "{name}");
         }
+    }
+
+    #[test]
+    fn context_only_and_compact_parse() {
+        let cli = parse(&[
+            "context",
+            "src/",
+            "--only",
+            "constraint,Not_tested",
+            "--compact",
+        ]);
+        let Command::Context(args) = cli.command else {
+            panic!("expected context");
+        };
+        assert_eq!(
+            args.only,
+            Some(TrailerKeyList(vec![
+                crate::types::domain::TrailerKey::Constraint,
+                crate::types::domain::TrailerKey::NotTested
+            ]))
+        );
+        assert!(args.query.compact);
+        assert_eq!(args.query.target.as_deref(), Some("src/"));
+    }
+
+    #[test]
+    fn only_is_a_context_and_trace_option_only() {
+        assert!(
+            Cli::try_parse_from(["lore", "constraints", "src/", "--only", "rejected"]).is_err()
+        );
+        let cli = parse(&["trace", "aaaa1111", "--only", "related"]);
+        let Command::Trace(args) = cli.command else {
+            panic!("expected trace");
+        };
+        assert_eq!(
+            args.only,
+            Some(TrailerKeyList(vec![
+                crate::types::domain::TrailerKey::Related
+            ]))
+        );
     }
 
     #[test]

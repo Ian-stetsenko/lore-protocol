@@ -1,9 +1,10 @@
 //! Shared pipeline for the path-scoped query commands (`context`,
 //! `constraints`, `rejected`, `directives`, `tested`).
 //!
-//! Each command follows the same resolve -> query -> follow -> supersession ->
-//! limit -> format pipeline, differing only in which trailers are visible
-//! (Template Method via composition).
+//! Each command follows the same resolve -> query -> follow -> relevance ->
+//! supersession -> limit -> format pipeline, differing only in which trailers
+//! are visible (Template Method via composition). When only some trailers
+//! are visible, atoms carrying none of them are dropped.
 
 use crate::cli::PathQueryArgs;
 use crate::commands::helpers::build_query_meta::build_query_meta;
@@ -13,7 +14,8 @@ use crate::services::atom_repository::AtomRepository;
 use crate::services::path_resolver::PathResolver;
 use crate::services::supersession_resolver::SupersessionResolver;
 use crate::types::config::LoreConfig;
-use crate::types::output::{FormattableQueryResult, VisibleTrailers};
+use crate::types::domain::LoreAtom;
+use crate::types::output::{FormattableQueryResult, OutputDetail, VisibleTrailers};
 use crate::types::query::{PathQueryOptions, QueryResult, ResultTargetType};
 use crate::util::{LoreError, Result};
 
@@ -81,17 +83,30 @@ pub fn execute_path_query(
             .resolve_follow_links(&atoms, deps.config.follow.max_depth)?;
     }
 
-    let total_atoms = atoms.len();
+    // Step 2b: keep only atoms carrying at least one visible trailer, so a
+    // narrow verb (constraints, rejected, ...) never lists an atom without one
+    let relevant_atoms = select_relevant(&atoms, &visible_trailers);
+    let total_atoms = relevant_atoms.len();
 
-    // Step 3: compute supersession
-    let supersession_map = deps.supersession_resolver.resolve(&atoms);
+    // Step 3: compute supersession against the HEAD-wide superseding atoms,
+    // so cross-file supersessions still retire atoms on this path/scope. It
+    // runs on the unfiltered atoms: a superseding atom without any visible
+    // trailer still retires the atoms it supersedes.
+    let superseding_atoms = if atoms.is_empty() {
+        None
+    } else {
+        Some(deps.atom_repository.find_superseding_atoms()?)
+    };
+    let supersession_map = deps
+        .supersession_resolver
+        .resolve_with(&atoms, superseding_atoms.as_deref().map(Vec::as_slice));
 
     // Step 4: hide superseded atoms unless --all
     let mut display_atoms = if options.all {
-        atoms
+        relevant_atoms
     } else {
         deps.supersession_resolver
-            .filter_active(&atoms, &supersession_map)
+            .filter_active(&relevant_atoms, &supersession_map)
     };
 
     // Step 4b: result limit after supersession filtering
@@ -114,9 +129,23 @@ pub fn execute_path_query(
         result,
         supersession_map,
         visible_trailers,
+        detail: OutputDetail::from_compact_flag(args.compact),
     };
     io.print(&deps.formatter.format_query_result(&formattable))?;
     Ok(EXIT_OK)
+}
+
+/// Atoms with at least one of the visible trailers; every atom when all are
+/// visible.
+fn select_relevant(atoms: &[LoreAtom], visible_trailers: &VisibleTrailers) -> Vec<LoreAtom> {
+    match visible_trailers {
+        VisibleTrailers::All => atoms.to_vec(),
+        VisibleTrailers::Only(keys) => atoms
+            .iter()
+            .filter(|atom| atom.trailers.has_any_value(keys))
+            .cloned()
+            .collect(),
+    }
 }
 
 #[cfg(test)]

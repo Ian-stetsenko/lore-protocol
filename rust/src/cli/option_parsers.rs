@@ -11,6 +11,7 @@ use std::convert::Infallible;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::types::domain::TrailerKey;
 use crate::util::duration::parse_duration_ms;
 use crate::util::js_parse_int::{js_parse_int, ParseIntRadix};
 
@@ -94,9 +95,163 @@ pub fn parse_js_int_count(value: &str) -> Result<usize, Infallible> {
         .map_or(0, |count| usize::try_from(count).unwrap_or(usize::MAX)))
 }
 
+/// Trailers a query can select (`context --only`); Lore-id is on every atom.
+pub const SELECTABLE_TRAILER_KEYS: [TrailerKey; 11] = [
+    TrailerKey::Constraint,
+    TrailerKey::Rejected,
+    TrailerKey::Confidence,
+    TrailerKey::ScopeRisk,
+    TrailerKey::Reversibility,
+    TrailerKey::Directive,
+    TrailerKey::Tested,
+    TrailerKey::NotTested,
+    TrailerKey::Supersedes,
+    TrailerKey::DependsOn,
+    TrailerKey::Related,
+];
+
+/// A parsed comma-separated trailer key list, deduplicated in first-seen
+/// order. A newtype so clap treats it as one value, not a multi-value option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrailerKeyList(pub Vec<TrailerKey>);
+
+/// Fold a trailer key to one spelling: `Not-tested`, `not-tested` and
+/// `not_tested` match.
+fn normalize_trailer_key(key: &str) -> String {
+    key.trim().to_lowercase().replace('_', "-")
+}
+
+/// Parse a comma-separated list of trailer keys from `allowed`, such as
+/// `constraint,rejected,directive`. Keys match case-insensitively, with `-`
+/// or `_`; duplicates collapse. An empty list, an empty entry or a key
+/// outside `allowed` fails, naming the allowed keys.
+fn parse_trailer_key_list(
+    value: &str,
+    allowed: &[TrailerKey],
+) -> Result<TrailerKeyList, InvalidOptionValue> {
+    let mut selected: Vec<TrailerKey> = Vec::new();
+    for entry in value.split(',') {
+        let spelling = normalize_trailer_key(entry);
+        let Some(key) = allowed
+            .iter()
+            .copied()
+            .find(|key| normalize_trailer_key(key.as_str()) == spelling)
+        else {
+            let allowed_list = allowed
+                .iter()
+                .map(|key| normalize_trailer_key(key.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(InvalidOptionValue(format!(
+                "Expected trailer keys from {allowed_list}, got \"{}\"",
+                entry.trim()
+            )));
+        };
+        if !selected.contains(&key) {
+            selected.push(key);
+        }
+    }
+    Ok(TrailerKeyList(selected))
+}
+
+/// `context --only`: any trailer except Lore-id.
+pub fn parse_selectable_trailer_keys(value: &str) -> Result<TrailerKeyList, InvalidOptionValue> {
+    parse_trailer_key_list(value, &SELECTABLE_TRAILER_KEYS)
+}
+
+/// `trace --only`: the reference relationships.
+pub fn parse_reference_trailer_keys(value: &str) -> Result<TrailerKeyList, InvalidOptionValue> {
+    parse_trailer_key_list(value, &TrailerKey::REFERENCE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn keys(list: &[TrailerKey]) -> Result<TrailerKeyList, InvalidOptionValue> {
+        Ok(TrailerKeyList(list.to_vec()))
+    }
+
+    #[test]
+    fn selectable_trailer_keys_are_every_lore_key_but_lore_id() {
+        assert_eq!(SELECTABLE_TRAILER_KEYS[..], TrailerKey::ALL[1..]);
+    }
+
+    #[test]
+    fn trailer_key_list_parses_any_spelling() {
+        use TrailerKey::*;
+        for (value, expected) in [
+            (
+                "constraint,rejected,directive",
+                vec![Constraint, Rejected, Directive],
+            ),
+            ("Constraint", vec![Constraint]),
+            ("CONSTRAINT", vec![Constraint]),
+            ("not-tested", vec![NotTested]),
+            ("not_tested", vec![NotTested]),
+            ("Not-Tested", vec![NotTested]),
+            ("scope_risk", vec![ScopeRisk]),
+            (" constraint , rejected ", vec![Constraint, Rejected]),
+        ] {
+            assert_eq!(
+                parse_selectable_trailer_keys(value),
+                keys(&expected),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn trailer_key_list_collapses_duplicates_in_any_spelling() {
+        assert_eq!(
+            parse_selectable_trailer_keys("constraint,Constraint,CONSTRAINT,rejected"),
+            keys(&[TrailerKey::Constraint, TrailerKey::Rejected])
+        );
+    }
+
+    #[test]
+    fn trailer_key_list_rejects_naming_the_entry_and_the_allowed_keys() {
+        for (value, entry) in [
+            ("", ""),
+            ("constraint,", ""),
+            ("foo", "foo"),
+            ("constraint,bogus", "bogus"),
+            ("lore-id", "lore-id"),
+            ("Lore-id", "Lore-id"),
+        ] {
+            assert_eq!(
+                parse_selectable_trailer_keys(value).unwrap_err().to_string(),
+                format!(
+                    "Expected trailer keys from constraint, rejected, confidence, scope-risk, reversibility, directive, tested, not-tested, supersedes, depends-on, related, got \"{entry}\""
+                ),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_trailer_key_list_accepts_the_three_relationships_in_any_spelling() {
+        assert_eq!(
+            parse_reference_trailer_keys("supersedes,Depends_On,RELATED"),
+            keys(&[
+                TrailerKey::Supersedes,
+                TrailerKey::DependsOn,
+                TrailerKey::Related
+            ])
+        );
+    }
+
+    #[test]
+    fn reference_trailer_key_list_rejects_non_reference_keys() {
+        for value in ["constraint", "directive"] {
+            assert_eq!(
+                parse_reference_trailer_keys(value).unwrap_err().to_string(),
+                format!(
+                    "Expected trailer keys from supersedes, depends-on, related, got \"{value}\""
+                ),
+            );
+        }
+    }
 
     #[test]
     fn duration_option_accepts_durations_unchanged() {

@@ -8,7 +8,7 @@ use crate::types::config::LoreConfig;
 use crate::types::domain::{InvalidEnumValue, LoreTrailers, TrailerKey};
 use crate::types::output::{CommitValidationResult, Severity, ValidationIssue};
 use crate::util::constants::{enum_values_for, is_valid_lore_id};
-use crate::util::js_text::js_trim;
+use crate::util::js_text::{js_trim, js_trim_end, js_trim_start, strip_line_end_carriage_returns};
 use crate::util::Result;
 
 use super::atom_repository::AtomRepository;
@@ -97,7 +97,7 @@ impl<'a> Validator<'a> {
         self.validate_required_trailers(&trailers, &mut issues);
 
         // Rule 7: Message line count
-        let total_lines = Self::count_message_lines(commit);
+        let total_lines = self.count_message_lines(commit);
         let max_lines = self.config.validation.max_message_lines;
         if total_lines > max_lines {
             issues.push(ValidationIssue::warning(
@@ -178,17 +178,44 @@ impl<'a> Validator<'a> {
 
     /// Subject line, plus (blank line + body lines) and (blank line +
     /// trailer lines) when each block is non-empty.
-    fn count_message_lines(commit: &RawCommit) -> usize {
+    fn count_message_lines(&self, commit: &RawCommit) -> usize {
+        let body = strip_line_end_carriage_returns(&commit.body);
+        let body = js_trim_end(&body);
+        let trailers = strip_line_end_carriage_returns(&commit.trailers);
+        let trailers = js_trim_end(&trailers);
+
         let mut count = 1; // subject line
-        if !js_trim(&commit.body).is_empty() {
+        if !js_trim(body).is_empty() {
             count += 1; // blank line between subject and body
-            count += commit.body.split('\n').count();
+            count += body.split('\n').count();
         }
-        if !js_trim(&commit.trailers).is_empty() {
+        if !js_trim(trailers).is_empty() && !self.body_includes_trailer_block(body, trailers) {
             count += 1; // blank line before trailers
-            count += commit.trailers.split('\n').count();
+            count += trailers.split('\n').count();
         }
         count
+    }
+
+    /// Git's `%b` (and the hook-mode body) already ends with the trailer
+    /// paragraph, whereas callers may also pass a narrative-only body
+    /// alongside a separate trailer string. Detect when `body` already ends
+    /// with the same trailer block so it is never counted twice.
+    fn body_includes_trailer_block(&self, body: &str, trailers: &str) -> bool {
+        if js_trim(body).is_empty() {
+            return false;
+        }
+        let extracted = self.parser.extract_trailer_block(body);
+        if extracted.is_empty() {
+            return false;
+        }
+        let first_line = js_trim_start(trailers).split('\n').next().unwrap_or("");
+        let Some(colon_index) = first_line.find(':').filter(|&i| i > 0) else {
+            return false;
+        };
+        let first_key_prefix = &first_line[..=colon_index];
+        extracted
+            .split('\n')
+            .any(|line| line.starts_with(first_key_prefix))
     }
 
     /// Warn for every well-formed referenced Lore-id (`Supersedes`,

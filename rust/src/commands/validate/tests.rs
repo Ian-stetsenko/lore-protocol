@@ -36,6 +36,16 @@ fn run_validate(git: &MockGitClient, args: &[&str]) -> Result<Value> {
 /// Runs `lore validate <args>` and returns the JSON validation result and the
 /// exit code.
 fn run_validate_with_exit_code(git: &MockGitClient, args: &[&str]) -> Result<(Value, i32)> {
+    run_validate_configured(git, args, false)
+}
+
+/// [`run_validate_with_exit_code`] with `[validation] strict` set to
+/// `config_strict`.
+fn run_validate_configured(
+    git: &MockGitClient,
+    args: &[&str],
+    config_strict: bool,
+) -> Result<(Value, i32)> {
     let parser = TrailerParser::new();
     let repo = AtomRepository::new(git, &parser, Vec::new());
     let config = LoreConfig::default();
@@ -46,6 +56,7 @@ fn run_validate_with_exit_code(git: &MockGitClient, args: &[&str]) -> Result<(Va
         git_client: git,
         trailer_parser: &parser,
         formatter: &formatter,
+        config_strict,
     };
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -215,6 +226,72 @@ fn range_mode_still_exits_2_on_warnings_only() {
 #[test]
 fn range_mode_still_exits_1_on_errors() {
     assert_eq!(resolve_exit_code(1, 0, false), EXIT_CODE_VALIDATION_ERROR);
+}
+
+// ---- `[validation] strict` in hook mode (#112) ----------------------------
+
+/// A message whose only issue is an over-long intent (a warning).
+fn warning_only_message() -> String {
+    format!("feat: {}\n\nLore-id: abcd1234\n", "x".repeat(80))
+}
+
+#[test]
+fn exits_1_in_hook_mode_under_validation_strict_when_there_are_only_warnings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("MSG");
+    std::fs::write(&path, warning_only_message()).expect("write message");
+    let git = MockGitClient::new();
+
+    let (lenient, lenient_code) =
+        run_validate_configured(&git, &["--commit-msg-file", path.to_str().unwrap()], false)
+            .expect("validates");
+    let (strict, strict_code) =
+        run_validate_configured(&git, &["--commit-msg-file", path.to_str().unwrap()], true)
+            .expect("validates");
+
+    assert_eq!(lenient["summary"]["warnings"], 1);
+    assert_eq!(lenient_code, EXIT_CODE_SUCCESS);
+    assert_eq!(strict["summary"]["errors"], 1);
+    assert_eq!(strict_code, EXIT_CODE_VALIDATION_ERROR);
+}
+
+#[test]
+fn keeps_range_mode_exit_2_on_warnings_under_validation_strict_only_hook_mode_reads_it() {
+    let git = MockGitClient::new();
+    git.set_log_result(vec![raw_commit()
+        .hash(&"f".repeat(40))
+        .subject(&format!("feat: {}", "x".repeat(80)))
+        .trailers("Lore-id: abcd1234")
+        .build()]);
+
+    let (result, code) = run_validate_configured(&git, &["--last", "1"], true).expect("validates");
+
+    assert_eq!(result["summary"]["warnings"], 1);
+    assert_eq!(code, EXIT_CODE_VALIDATION_WARNINGS);
+}
+
+#[test]
+fn strips_carriage_returns_only_before_line_breaks_and_at_the_end() {
+    assert_eq!(
+        crate::util::js_text::strip_line_end_carriage_returns("a\r\r\nb\rc\r"),
+        "a\nb\rc"
+    );
+}
+
+#[test]
+fn splits_a_message_file_like_git_subject_and_body() {
+    assert_eq!(
+        split_commit_message("feat: x\r\n\r\nbody\r\n\r\nLore-id: abcd1234\r\n\r\n"),
+        ("feat: x".to_owned(), "body\n\nLore-id: abcd1234".to_owned())
+    );
+    assert_eq!(
+        split_commit_message("feat: x\nno blank line"),
+        ("feat: x".to_owned(), "no blank line".to_owned())
+    );
+    assert_eq!(
+        split_commit_message("feat: x"),
+        ("feat: x".to_owned(), String::new())
+    );
 }
 
 // ---- hook mode with CRLF line endings --------------------------------------

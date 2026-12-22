@@ -1676,3 +1676,62 @@ mod date_bounds {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// describe('findSupersedingAtoms')
+// ---------------------------------------------------------------------------
+mod find_superseding_atoms {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn should_query_git_once_with_superseding_only_options_and_keep_atoms_carrying_supersedes() {
+        let git = MockGitClient::new();
+        git.set_log_result(vec![
+            lore_commit_with_extras("sup1", "aaaa1111", "Supersedes: bbbb2222"),
+            lore_commit_with_hash("nosup", "cccc3333"),
+        ]);
+        let repo = AtomRepository::new(&git, &PARSER, vec![]);
+
+        let first = repo.find_superseding_atoms().unwrap();
+        let second = repo.find_superseding_atoms().unwrap();
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].lore_id, "aaaa1111");
+        assert!(Rc::ptr_eq(&first, &second));
+        assert_eq!(
+            git.log_calls(),
+            vec![(Vec::<String>::new(), LogOptions::SUPERSEDING_ONLY)]
+        );
+        let options = LogOptions::SUPERSEDING_ONLY;
+        assert!(options.lore_only && options.supersedes_only && options.skip_files_changed);
+    }
+
+    #[test]
+    fn should_clear_the_cache_on_failure_so_a_subsequent_call_retries() {
+        let git = MockGitClient::new();
+        let attempts = Rc::new(Cell::new(0));
+        let counter = Rc::clone(&attempts);
+        git.set_log(move |_, _| {
+            counter.set(counter.get() + 1);
+            if counter.get() == 1 {
+                Err(crate::util::LoreError::git("transient failure"))
+            } else {
+                Ok(vec![lore_commit_with_extras(
+                    "sup1",
+                    "aaaa1111",
+                    "Supersedes: bbbb2222",
+                )])
+            }
+        });
+        let repo = AtomRepository::new(&git, &PARSER, vec![]);
+
+        let failed = repo.find_superseding_atoms();
+        assert!(failed.is_err_and(|e| e.to_string().contains("transient failure")));
+        let retried = repo.find_superseding_atoms().unwrap();
+
+        assert_eq!(retried.len(), 1);
+        assert_eq!(attempts.get(), 2);
+    }
+}

@@ -139,7 +139,7 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
             io_streams,
         ),
         Command::Context(args) => {
-            commands::path_queries::run(PathQueryKind::Context, args, &path_query_deps, io_streams)
+            commands::path_queries::run_context(args, &path_query_deps, io_streams)
         }
         Command::Constraints(args) => commands::path_queries::run(
             PathQueryKind::Constraints,
@@ -163,6 +163,7 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
             args,
             &commands::why::WhyDeps {
                 atom_repository: &atom_repository,
+                supersession_resolver: &supersession_resolver,
                 git_client,
                 path_resolver: &path_resolver,
                 formatter,
@@ -226,6 +227,7 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
                 git_client,
                 trailer_parser: &trailer_parser,
                 formatter,
+                config_strict: config.validation.strict,
             },
             io_streams,
         ),
@@ -244,6 +246,8 @@ fn dispatch(cli: &Cli, io_streams: &mut Io<'_>) -> lore::util::Result<i32> {
                 config_loader,
                 formatter,
                 supersession_resolver: &supersession_resolver,
+                hook_installer: &hook_installer,
+                git_client,
                 cwd: &cwd,
             },
             io_streams,

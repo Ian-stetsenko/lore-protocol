@@ -5,6 +5,7 @@
 //! 3. All references resolve, across every ref: dangling Supersedes /
 //!    Depends-on are warnings, dangling Related are info.
 //! 4. No dependencies on superseded atoms without a live successor.
+//! 5. The commit-msg hook matches what `lore hooks install` would write.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,13 +13,15 @@ use std::path::Path;
 use crate::cli::DoctorArgs;
 use crate::commands::{Io, EXIT_OK};
 use crate::interfaces::config_loader::ConfigLoader;
+use crate::interfaces::git_client::GitClient;
+use crate::interfaces::hook_installer::{HookInstaller, HookStatus};
 use crate::interfaces::output_formatter::OutputFormatter;
 use crate::services::atom_repository::{AtomRepository, FindAllOptions};
 use crate::services::supersession_resolver::SupersessionResolver;
 use crate::types::domain::{LoreAtom, SupersessionStatus, TrailerKey};
 use crate::types::output::{DoctorCheck, DoctorStatus, DoctorSummary, FormattableDoctorResult};
 use crate::util::constants::{is_valid_lore_id, EXIT_CODE_VALIDATION_ERROR};
-use crate::util::Result;
+use crate::util::{LoreError, Result};
 
 /// Atom scan limit for health checks, bounding runtime on large repos.
 const DOCTOR_SCAN_LIMIT: usize = 10_000;
@@ -28,6 +31,8 @@ pub struct DoctorDeps<'a> {
     pub config_loader: &'a dyn ConfigLoader,
     pub formatter: &'a dyn OutputFormatter,
     pub supersession_resolver: &'a SupersessionResolver,
+    pub hook_installer: &'a dyn HookInstaller,
+    pub git_client: &'a dyn GitClient,
     /// Directory the config lookup starts from (the process cwd in production).
     pub cwd: &'a Path,
 }
@@ -55,6 +60,7 @@ pub fn run(args: &DoctorArgs, deps: &DoctorDeps<'_>, io: &mut Io<'_>) -> Result<
         &all_atoms,
         deps.supersession_resolver,
     ));
+    checks.push(check_commit_msg_hook(deps.hook_installer, deps.git_client)?);
 
     let mut summary = DoctorSummary::default();
     for check in &checks {
@@ -97,6 +103,51 @@ fn scan_atoms(
     let branch_atoms = scan(false)?;
     let all_ref_atoms = if all_refs { Some(scan(true)?) } else { None };
     Ok((branch_atoms, all_ref_atoms))
+}
+
+const HOOK_CHECK_NAME: &str = "Commit-msg hook";
+
+/// Doctor status and message for each installed-hook state.
+fn hook_status_check(status: HookStatus) -> (DoctorStatus, &'static str) {
+    match status {
+        HookStatus::Current => (DoctorStatus::Ok, "commit-msg hook is up to date"),
+        HookStatus::Stale => (
+            DoctorStatus::Warning,
+            "commit-msg hook is out of date; run `lore hooks install`",
+        ),
+        HookStatus::Absent => (
+            DoctorStatus::Info,
+            "No commit-msg hook installed; run `lore hooks install` to validate every commit",
+        ),
+        HookStatus::Foreign => (DoctorStatus::Info, "commit-msg hook is not managed by Lore"),
+    }
+}
+
+/// Only a git failure to find the repository root skips the check; any
+/// other error propagates.
+fn check_commit_msg_hook(
+    hook_installer: &dyn HookInstaller,
+    git_client: &dyn GitClient,
+) -> Result<DoctorCheck> {
+    let repo_root = match git_client.repo_root() {
+        Ok(root) => root,
+        Err(LoreError::Git(_)) => {
+            return Ok(DoctorCheck {
+                name: HOOK_CHECK_NAME.to_owned(),
+                status: DoctorStatus::Info,
+                message: "hook check skipped: repository root unavailable".to_owned(),
+                details: Vec::new(),
+            })
+        }
+        Err(err) => return Err(err),
+    };
+    let (status, message) = hook_status_check(hook_installer.inspect(Path::new(&repo_root)));
+    Ok(DoctorCheck {
+        name: HOOK_CHECK_NAME.to_owned(),
+        status,
+        message: message.to_owned(),
+        details: Vec::new(),
+    })
 }
 
 fn check_config(config_loader: &dyn ConfigLoader, cwd: &Path) -> DoctorCheck {

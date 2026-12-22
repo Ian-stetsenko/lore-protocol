@@ -7,7 +7,7 @@ use crate::commands::{Io, EXIT_OK};
 use crate::interfaces::output_formatter::OutputFormatter;
 use crate::services::atom_repository::{AtomRepository, FindAllOptions};
 use crate::services::supersession_resolver::SupersessionResolver;
-use crate::types::output::{FormattableQueryResult, VisibleTrailers};
+use crate::types::output::{FormattableQueryResult, OutputDetail, VisibleTrailers};
 use crate::types::query::{PathQueryOptions, QueryResult, ResultTargetType};
 use crate::util::Result;
 
@@ -37,8 +37,20 @@ pub fn run(args: &LogArgs, deps: &LogDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
             .find_by_target(&git_args, &query_options)?
     };
 
-    // Show everything, including superseded atoms.
-    let supersession_map = deps.supersession_resolver.resolve(&atoms);
+    // Show everything, including superseded atoms. Narrowed queries (paths,
+    // --since, --max-commits) supplement with the HEAD-wide superseding
+    // atoms so cross-file supersessions stay accurate.
+    let narrowed = !args.paths.is_empty()
+        || args.since.as_deref().is_some_and(|s| !s.is_empty())
+        || args.max_commits.is_some();
+    let superseding_atoms = if narrowed {
+        Some(deps.atom_repository.find_superseding_atoms()?)
+    } else {
+        None
+    };
+    let supersession_map = deps
+        .supersession_resolver
+        .resolve_with(&atoms, superseding_atoms.as_deref().map(Vec::as_slice));
     let total_atoms = atoms.len();
 
     let mut display_atoms = atoms;
@@ -63,6 +75,7 @@ pub fn run(args: &LogArgs, deps: &LogDeps<'_>, io: &mut Io<'_>) -> Result<i32> {
         result,
         supersession_map,
         visible_trailers: VisibleTrailers::All,
+        detail: OutputDetail::from_compact_flag(args.compact),
     };
     io.print(&deps.formatter.format_query_result(&formattable))?;
     Ok(EXIT_OK)

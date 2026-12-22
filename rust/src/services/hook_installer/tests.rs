@@ -247,3 +247,74 @@ mod hook_path {
         assert_eq!(spelled(&result.hook_path), expected);
     }
 }
+
+// ---- inspect -----------------------------------------------------------------
+
+mod inspect {
+    use super::*;
+
+    fn current_script() -> String {
+        BashHookScriptGenerator::new().generate_commit_msg_hook(&HooksConfig::default())
+    }
+
+    #[test]
+    fn reports_absent_when_there_is_no_commit_msg_hook() {
+        let f = Fixture::new();
+
+        assert_eq!(f.installer().inspect(f.repo_root()), HookStatus::Absent);
+    }
+
+    #[test]
+    fn reports_foreign_for_a_hook_without_the_lore_marker() {
+        let f = Fixture::new();
+        f.write_existing_hook("#!/bin/bash\nsome other hook");
+
+        assert_eq!(f.installer().inspect(f.repo_root()), HookStatus::Foreign);
+    }
+
+    #[test]
+    fn reports_current_for_the_exact_script_the_config_generates() {
+        let f = Fixture::new();
+        f.write_existing_hook(&current_script());
+
+        assert_eq!(f.installer().inspect(f.repo_root()), HookStatus::Current);
+    }
+
+    #[test]
+    fn reports_stale_for_a_lore_hook_from_another_cli_version() {
+        let f = Fixture::new();
+        f.write_existing_hook(&current_script().replace(
+            "lore validate --commit-msg-file \"$COMMIT_MSG_FILE\"",
+            "lore validate --commit-msg-file \"$COMMIT_MSG_FILE\" --legacy-flag",
+        ));
+
+        assert_eq!(f.installer().inspect(f.repo_root()), HookStatus::Stale);
+    }
+
+    #[test]
+    fn reports_stale_when_the_hooks_config_changed_after_install() {
+        let f = Fixture::new();
+        f.write_existing_hook(&current_script());
+        let reconfigured = HooksConfig {
+            allow_fixup: false,
+            ..HooksConfig::default()
+        };
+
+        let installer = FsHookInstaller::new(&f.generator, &reconfigured);
+
+        assert_eq!(installer.inspect(f.repo_root()), HookStatus::Stale);
+    }
+
+    #[test]
+    fn never_writes_renames_or_removes_the_hook() {
+        let f = Fixture::new();
+        let content = format!("#!/bin/bash\n{LORE_MARKER}\nold");
+        f.write_existing_hook(&content);
+
+        f.installer().inspect(f.repo_root());
+
+        assert_eq!(f.hook_content(), content);
+        let entries: Vec<_> = fs::read_dir(f.hooks_dir()).unwrap().collect();
+        assert_eq!(entries.len(), 1, "no backup or temp file");
+    }
+}

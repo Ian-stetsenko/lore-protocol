@@ -58,6 +58,44 @@ impl ConfigLoader for NoConfigLoader {
     }
 }
 
+/// A hook installer whose `inspect` reports a fixed status and records the
+/// repository roots it was asked about.
+struct StubHookInstaller {
+    status: HookStatus,
+    inspected: std::cell::RefCell<Vec<PathBuf>>,
+}
+
+impl StubHookInstaller {
+    fn new(status: HookStatus) -> Self {
+        StubHookInstaller {
+            status,
+            inspected: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl HookInstaller for StubHookInstaller {
+    fn install(
+        &self,
+        _repo_root: &Path,
+        _force: bool,
+    ) -> Result<crate::interfaces::hook_installer::HookInstallResult> {
+        unreachable!("doctor never installs")
+    }
+
+    fn uninstall(
+        &self,
+        _repo_root: &Path,
+    ) -> Result<crate::interfaces::hook_installer::HookUninstallResult> {
+        unreachable!("doctor never uninstalls")
+    }
+
+    fn inspect(&self, repo_root: &Path) -> HookStatus {
+        self.inspected.borrow_mut().push(repo_root.to_path_buf());
+        self.status
+    }
+}
+
 fn lore_commit(lore_id: &str) -> RawCommit {
     raw_commit()
         .hash(&format!("hash-{lore_id}"))
@@ -72,6 +110,19 @@ fn run_doctor_formatted(
     config_loader: &dyn ConfigLoader,
     all: bool,
 ) -> (String, i32) {
+    let hook_installer = StubHookInstaller::new(HookStatus::Current);
+    run_doctor_with_hook(git, formatter, config_loader, all, &hook_installer).expect("doctor runs")
+}
+
+/// [`run_doctor_formatted`] with an explicit hook installer; returns the
+/// command's own result.
+fn run_doctor_with_hook(
+    git: &MockGitClient,
+    formatter: &dyn OutputFormatter,
+    config_loader: &dyn ConfigLoader,
+    all: bool,
+    hook_installer: &dyn HookInstaller,
+) -> Result<(String, i32)> {
     let parser = TrailerParser::new();
     let repo = AtomRepository::new(git, &parser, Vec::new());
     let resolver = SupersessionResolver::new();
@@ -80,13 +131,15 @@ fn run_doctor_formatted(
         config_loader,
         formatter,
         supersession_resolver: &resolver,
+        hook_installer,
+        git_client: git,
         cwd: Path::new("."),
     };
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut io = Io::new(&mut out, &mut err);
-    let code = run(&DoctorArgs { all }, &deps, &mut io).expect("doctor runs");
-    (String::from_utf8_lossy(&out).into_owned(), code)
+    let code = run(&DoctorArgs { all }, &deps, &mut io)?;
+    Ok((String::from_utf8_lossy(&out).into_owned(), code))
 }
 
 /// Runs doctor with JSON output and returns the parsed result and exit code.
@@ -330,7 +383,7 @@ fn reports_one_skipped_check_not_an_error_when_the_index_build_fails() {
             "Reference resolution (skipped)"
         ]
     );
-    assert_eq!(names.len(), 4);
+    assert_eq!(names.len(), 5);
     assert_eq!(code, 0);
 }
 
@@ -668,4 +721,122 @@ fn guard_the_staleness_detector_still_flags_the_transferred_edge_through_the_ser
         .reasons
         .iter()
         .any(|reason| reason.signal == StaleSignal::OrphanedDep));
+}
+
+// ---- describe('doctor commit-msg hook check') --------------------------------
+
+mod commit_msg_hook {
+    use super::*;
+
+    fn hook_check(git: &MockGitClient, installer: &StubHookInstaller) -> (Value, i32) {
+        let (out, code) = run_doctor_with_hook(
+            git,
+            &JsonFormatter::new(),
+            &FoundConfigLoader { is_valid: true },
+            false,
+            installer,
+        )
+        .expect("doctor runs");
+        let output: Value = serde_json::from_str(&out).expect("json output");
+        let check = output["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|c| c["name"] == "Commit-msg hook")
+            .cloned()
+            .expect("hook check");
+        (check, code)
+    }
+
+    #[test]
+    fn inspects_the_hook_at_the_repository_root() {
+        let git = MockGitClient::new();
+        let installer = StubHookInstaller::new(HookStatus::Current);
+
+        hook_check(&git, &installer);
+
+        assert_eq!(*installer.inspected.borrow(), vec![PathBuf::from("/repo")]);
+    }
+
+    #[test]
+    fn maps_each_hook_status_to_a_doctor_status_and_message() {
+        for (hook_status, status, message) in [
+            (HookStatus::Current, "ok", "commit-msg hook is up to date"),
+            (
+                HookStatus::Stale,
+                "warning",
+                "commit-msg hook is out of date; run `lore hooks install`",
+            ),
+            (
+                HookStatus::Absent,
+                "info",
+                "No commit-msg hook installed; run `lore hooks install` to validate every commit",
+            ),
+            (
+                HookStatus::Foreign,
+                "info",
+                "commit-msg hook is not managed by Lore",
+            ),
+        ] {
+            let (check, _) =
+                hook_check(&MockGitClient::new(), &StubHookInstaller::new(hook_status));
+
+            assert_eq!(
+                check,
+                serde_json::json!({
+                    "name": "Commit-msg hook",
+                    "status": status,
+                    "message": message,
+                    "details": [],
+                }),
+                "{hook_status:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_exit_code_0_for_a_stale_hook() {
+        let (_, code) = hook_check(
+            &MockGitClient::new(),
+            &StubHookInstaller::new(HookStatus::Stale),
+        );
+
+        assert_eq!(code, 0);
+    }
+
+    #[test]
+    fn skips_with_info_outside_a_git_repository() {
+        let git = MockGitClient::new();
+        git.set_repo_root(|| Err(LoreError::git("git rev-parse failed: not a git repository")));
+        let installer = StubHookInstaller::new(HookStatus::Current);
+
+        let (check, _) = hook_check(&git, &installer);
+
+        assert_eq!(
+            check,
+            serde_json::json!({
+                "name": "Commit-msg hook",
+                "status": "info",
+                "message": "hook check skipped: repository root unavailable",
+                "details": [],
+            })
+        );
+        assert!(installer.inspected.borrow().is_empty());
+    }
+
+    #[test]
+    fn propagates_errors_that_are_not_git_failures() {
+        let git = MockGitClient::new();
+        git.set_repo_root(|| Err(LoreError::new("unexpected")));
+
+        let result = run_doctor_with_hook(
+            &git,
+            &JsonFormatter::new(),
+            &FoundConfigLoader { is_valid: true },
+            false,
+            &StubHookInstaller::new(HookStatus::Current),
+        );
+
+        assert!(result.is_err_and(|e| e.to_string() == "unexpected"));
+    }
 }

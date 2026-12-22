@@ -8,7 +8,7 @@ use crate::types::custom_trailer_collection::CustomTrailerCollection;
 use crate::types::domain::{
     ConfidenceLevel, LoreId, LoreTrailers, ReversibilityLevel, ScopeRiskLevel, TrailerKey,
 };
-use crate::types::output::ValidationIssue;
+use crate::types::output::{Severity, ValidationIssue};
 use crate::util::constants::{
     is_valid_lore_id, CONFIDENCE_VALUES, REVERSIBILITY_VALUES, SCOPE_RISK_VALUES,
 };
@@ -71,7 +71,26 @@ impl<'a> CommitBuilder<'a> {
     }
 
     /// Validate the input against the protocol rules and the configuration.
+    ///
+    /// `[validation] strict = true` makes every warning blocking, matching
+    /// the commit-msg hook (`lore validate --commit-msg-file` reads the same
+    /// switch), so a commit the hook would reject fails here, before
+    /// `git commit` runs or a Lore-id is minted (#112).
     pub fn validate(&self, input: &CommitInput) -> Vec<ValidationIssue> {
+        let issues = self.collect_issues(input);
+        if !self.config.validation.strict {
+            return issues;
+        }
+        issues
+            .into_iter()
+            .map(|issue| ValidationIssue {
+                severity: Severity::Error,
+                ..issue
+            })
+            .collect()
+    }
+
+    fn collect_issues(&self, input: &CommitInput) -> Vec<ValidationIssue> {
         let mut issues: Vec<ValidationIssue> = Vec::new();
         let validation = &self.config.validation;
 

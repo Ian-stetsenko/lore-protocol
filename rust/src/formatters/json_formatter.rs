@@ -11,7 +11,7 @@ use crate::interfaces::output_formatter::{ErrorMessage, OutputFormatter};
 use crate::types::domain::{LoreAtom, LoreTrailers, TrailerKey};
 use crate::types::output::{
     FormattableDoctorResult, FormattableQueryResult, FormattableStalenessResult,
-    FormattableTraceResult, FormattableValidationResult, VisibleTrailers,
+    FormattableTraceResult, FormattableValidationResult, OutputDetail, VisibleTrailers,
 };
 use crate::util::constants::LORE_VERSION;
 
@@ -98,6 +98,19 @@ fn iso(dt: DateTime<Utc>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// Result fields that `--compact` leaves out (omitted, never null).
+const COMPACT_OMITTED_FIELDS: [&str; 4] = ["commit", "author", "body", "files_changed"];
+
+/// A serialized result without the fields `--compact` leaves out.
+fn omit_compact_fields(mut record: Value) -> Value {
+    if let Value::Object(fields) = &mut record {
+        for field in COMPACT_OMITTED_FIELDS {
+            fields.shift_remove(field);
+        }
+    }
+    record
+}
+
 /// `key.toLowerCase().replace(/-/g, '_')`.
 fn snake_case_key(key: &str) -> String {
     key.to_lowercase().replace('-', "_")
@@ -107,12 +120,14 @@ impl OutputFormatter for JsonFormatter {
     fn format_query_result(&self, data: &FormattableQueryResult) -> String {
         let result = &data.result;
 
+        let is_compact = data.detail == OutputDetail::Compact;
+
         let results: Vec<Value> = result
             .atoms
             .iter()
             .map(|atom| {
                 let supersession = data.supersession_map.get(&atom.lore_id);
-                json!({
+                let record = json!({
                     "lore_id": atom.lore_id,
                     "commit": atom.commit_hash,
                     "date": iso(atom.date),
@@ -123,23 +138,39 @@ impl OutputFormatter for JsonFormatter {
                     "files_changed": atom.files_changed,
                     "superseded": supersession.map(|s| s.superseded).unwrap_or(false),
                     "superseded_by": supersession.and_then(|s| s.superseded_by.clone()),
-                })
+                });
+                if is_compact {
+                    omit_compact_fields(record)
+                } else {
+                    record
+                }
             })
             .collect();
 
-        stringify(&json!({
+        let mut meta = json!({
+            "total_atoms": result.meta.total_atoms,
+            "filtered_atoms": result.meta.filtered_atoms,
+            "oldest": result.meta.oldest.map(iso),
+            "newest": result.meta.newest.map(iso),
+        });
+        if is_compact {
+            meta["compact"] = Value::Bool(true);
+        }
+
+        let output = json!({
             "lore_version": LORE_VERSION,
             "command": result.command,
             "target": result.target,
             "target_type": result.target_type.as_str(),
-            "meta": {
-                "total_atoms": result.meta.total_atoms,
-                "filtered_atoms": result.meta.filtered_atoms,
-                "oldest": result.meta.oldest.map(iso),
-                "newest": result.meta.newest.map(iso),
-            },
+            "meta": meta,
             "results": results,
-        }))
+        });
+        if is_compact {
+            // Compact output is a single line (`JSON.stringify` without indent).
+            serde_json::to_string(&output).expect("serde_json::Value always serialises")
+        } else {
+            stringify(&output)
+        }
     }
 
     fn format_validation_result(&self, data: &FormattableValidationResult) -> String {

@@ -1,5 +1,7 @@
 //! Port for all git interaction.
 
+use std::collections::HashMap;
+
 use crate::util::Result;
 
 /// One commit as returned by `git log`, before Lore parsing.
@@ -38,6 +40,18 @@ pub struct CommitOptions {
     pub no_edit: bool,
 }
 
+/// One `(path, since-commit)` pair for a batched drift count.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DriftQuery {
+    pub path: String,
+    pub since_commit_hash: String,
+}
+
+/// Key of a [`DriftQuery`] in a [`GitClient::count_commits_since_batch`] result.
+pub fn drift_query_key(since_commit_hash: &str, path: &str) -> String {
+    format!("{since_commit_hash}\0{path}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LogOptions {
     /// Pre-filter at the git level to commits that carry a Lore-id trailer
@@ -59,12 +73,31 @@ pub struct LogOptions {
     /// pre-filter itself case-folds (over-match only; the trailer parser
     /// stays authoritative). An empty scope is ignored.
     pub scope: Option<String>,
+    /// Pre-filter at the git level to commits carrying a `Supersedes:`
+    /// trailer line; `--all-match` ANDs it with `lore_only` or `scope` when
+    /// either is also set. Builds the HEAD supersession graph without
+    /// scanning non-superseding commits.
+    pub supersedes_only: bool,
+    /// Skip the bulk `--name-only` pass when the caller does not need
+    /// `files_changed` (e.g. supersession edge collection). Leaves
+    /// `files_changed` empty and saves a second git spawn.
+    pub skip_files_changed: bool,
 }
 
 impl LogOptions {
     pub const LORE_ONLY: LogOptions = LogOptions {
         lore_only: true,
         scope: None,
+        supersedes_only: false,
+        skip_files_changed: false,
+    };
+
+    /// Lore atoms carrying a `Supersedes` trailer, without changed files.
+    pub const SUPERSEDING_ONLY: LogOptions = LogOptions {
+        lore_only: true,
+        scope: None,
+        supersedes_only: true,
+        skip_files_changed: true,
     };
 
     /// Lore-only discovery narrowed by a conventional-commit scope grep.
@@ -72,6 +105,7 @@ impl LogOptions {
         LogOptions {
             lore_only: true,
             scope: Some(scope.to_owned()),
+            ..LogOptions::default()
         }
     }
 }
@@ -99,6 +133,18 @@ pub trait GitClient {
 
     /// Number of commits touching `path` (repository-relative) after `since_commit_hash`.
     fn count_commits_since(&self, path: &str, since_commit_hash: &str) -> Result<usize>;
+
+    /// Batch variant of [`Self::count_commits_since`] for staleness drift
+    /// checks: a map keyed by [`drift_query_key`] -> commit count, omitting
+    /// entries whose commit is not reachable from HEAD. `None` when the
+    /// client does not support batching (callers fall back to per-file
+    /// counts).
+    fn count_commits_since_batch(
+        &self,
+        _queries: &[DriftQuery],
+    ) -> Option<Result<HashMap<String, usize>>> {
+        None
+    }
 
     fn resolve_ref(&self, reference: &str) -> Result<String>;
 

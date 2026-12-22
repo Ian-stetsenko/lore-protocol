@@ -24,7 +24,24 @@ pub struct HookUninstallResult {
     pub not_lore_hook: bool,
 }
 
+/// State of the commit-msg hook relative to what `lore hooks install` would
+/// write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookStatus {
+    /// No commit-msg hook.
+    Absent,
+    /// A hook not managed by Lore.
+    Foreign,
+    /// A Lore hook identical to the one the current config generates.
+    Current,
+    /// A Lore hook that differs (older CLI or changed `[hooks]` config).
+    Stale,
+}
+
 pub trait HookInstaller {
     fn install(&self, repo_root: &Path, force: bool) -> Result<HookInstallResult>;
     fn uninstall(&self, repo_root: &Path) -> Result<HookUninstallResult>;
+    /// Compare the installed commit-msg hook with the script the current
+    /// config generates. Read-only: never writes or removes the hook.
+    fn inspect(&self, repo_root: &Path) -> HookStatus;
 }

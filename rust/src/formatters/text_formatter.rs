@@ -9,7 +9,7 @@ use crate::interfaces::output_formatter::{ErrorMessage, OutputFormatter};
 use crate::types::domain::{LoreAtom, TrailerKey};
 use crate::types::output::{
     DoctorStatus, FormattableDoctorResult, FormattableQueryResult, FormattableStalenessResult,
-    FormattableTraceResult, FormattableValidationResult, Severity, VisibleTrailers,
+    FormattableTraceResult, FormattableValidationResult, OutputDetail, Severity, VisibleTrailers,
 };
 
 /// Length a git hash is abbreviated to in validation labels.
@@ -275,8 +275,12 @@ impl OutputFormatter for TextFormatter {
                 }
             }
 
-            if !atom.body.is_empty() {
-                lines.push(format!("  {}", self.dim(&atom.body)));
+            let summary = match data.detail {
+                OutputDetail::Compact => &atom.intent,
+                OutputDetail::Full => &atom.body,
+            };
+            if !summary.is_empty() {
+                lines.push(format!("  {}", self.dim(summary)));
             }
 
             for tl in self.format_trailers(atom, &data.visible_trailers) {

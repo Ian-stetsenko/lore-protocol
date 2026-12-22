@@ -146,7 +146,6 @@ impl TomlConfigLoader {
 
         let hooks = match section(parsed, "hooks") {
             Some(s) => HooksConfig {
-                enforce: bool_field(s, "enforce", "enforce", defaults.hooks.enforce),
                 allow_fixup: bool_field(s, "allow_fixup", "allowFixup", defaults.hooks.allow_fixup),
                 skip_authors: string_array_field(
                     s,

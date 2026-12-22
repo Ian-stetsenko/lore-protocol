@@ -213,6 +213,67 @@ fn transitive_marking_preserves_the_first_superseder() {
     );
 }
 
+#[test]
+fn should_apply_supersedes_from_every_copy_of_a_duplicated_lore_id() {
+    let atoms = [
+        make_atom("aaaa1111", &[]),
+        make_atom("bbbb2222", &[]),
+        make_atom("bbbb2222", &["aaaa1111"]),
+    ];
+
+    let result = resolver().resolve(&atoms);
+
+    assert!(status(&result, "aaaa1111").superseded);
+    assert_eq!(
+        status(&result, "aaaa1111").superseded_by.as_deref(),
+        Some("bbbb2222")
+    );
+}
+
+#[test]
+fn should_resolve_direct_and_transitive_supersession_from_external_superseding_atoms() {
+    let target_atoms = [make_atom("cccc3333", &[]), make_atom("eeee5555", &[])];
+    let external_superseding = [
+        make_atom("aaaa1111", &["bbbb2222"]),
+        make_atom("bbbb2222", &["cccc3333"]),
+    ];
+
+    let result = resolver().resolve_with(&target_atoms, Some(&external_superseding));
+
+    assert_eq!(
+        status(&result, "cccc3333"),
+        &SupersessionStatus::superseded_by("bbbb2222".to_owned())
+    );
+    assert_eq!(status(&result, "eeee5555"), &SupersessionStatus::active());
+    // External atoms not in the targets do not pollute the map.
+    assert!(!result.contains_key("aaaa1111"));
+    assert!(!result.contains_key("bbbb2222"));
+}
+
+#[test]
+fn should_mark_cross_file_superseded_depends_on_targets_for_staleness_checks() {
+    let target_atoms = [atom()
+        .id("aaaa1111")
+        .hash("hash-aaaa1111")
+        .files(&[])
+        .depends_on(&["dddd4444"])
+        .build()];
+    let external_superseding = [
+        make_atom("eeee5555", &["dddd4444"]),
+        make_atom("ffff6666", &["99990000"]),
+    ];
+
+    let result = resolver().resolve_with(&target_atoms, Some(&external_superseding));
+
+    assert_eq!(status(&result, "aaaa1111"), &SupersessionStatus::active());
+    assert_eq!(
+        status(&result, "dddd4444"),
+        &SupersessionStatus::superseded_by("eeee5555".to_owned())
+    );
+    // Unrelated superseded ids remain absent.
+    assert!(!result.contains_key("99990000"));
+}
+
 // ---- filter_active ----------------------------------------------------------
 
 #[test]

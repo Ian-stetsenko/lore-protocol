@@ -25,6 +25,33 @@ pub(crate) fn js_trim_end(value: &str) -> &str {
     value.trim_end_matches(is_js_whitespace)
 }
 
+/// `value.trimStart()` as JavaScript computes it.
+pub(crate) fn js_trim_start(value: &str) -> &str {
+    value.trim_start_matches(is_js_whitespace)
+}
+
+/// JS `text.replace(/\r+(?=\n|$)/g, '')`: drop every run of carriage returns
+/// that ends a line or the text.
+pub(crate) fn strip_line_end_carriage_returns(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_cr = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '\r' => pending_cr += 1,
+            '\n' => {
+                pending_cr = 0;
+                out.push('\n');
+            }
+            other => {
+                out.extend(std::iter::repeat_n('\r', pending_cr));
+                pending_cr = 0;
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
 /// JS regex `\s` as a regex-crate character class.
 pub(crate) const JS_WHITESPACE_CLASS: &str = r"[[\s\x{FEFF}]--\x{85}]";
 

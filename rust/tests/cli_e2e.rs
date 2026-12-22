@@ -1719,6 +1719,7 @@ fn doctor_reports_checks_and_summary() {
             "Reference resolution (supersedes/depends-on)",
             "Reference resolution (related)",
             "Superseded dependencies",
+            "Commit-msg hook",
         ]
     );
     assert_eq!(checks[0]["status"], "warning");
@@ -1726,8 +1727,10 @@ fn doctor_reports_checks_and_summary() {
     // A dangling Related is informational; the warning class stays ok.
     assert_eq!(checks[2]["status"], "ok");
     assert_eq!(checks[3]["status"], "info");
+    // No commit-msg hook installed: informational.
+    assert_eq!(checks[5]["status"], "info");
     assert_eq!(out["summary"]["warnings"], 1);
-    assert_eq!(out["summary"]["info"], 1);
+    assert_eq!(out["summary"]["info"], 2);
     assert_eq!(out["summary"]["errors"], 0);
 
     repo.lore().arg("init").assert().success();
@@ -1871,7 +1874,9 @@ fn hooks_install_update_and_uninstall() {
         ));
     let script = fs::read_to_string(&hook).expect("hook written");
     assert!(script.starts_with("#!/usr/bin/env bash\n# LORE-MANAGED-HOOK"));
-    assert!(script.contains("lore validate --commit-msg-file \"$COMMIT_MSG_FILE\" --strict"));
+    // No --strict: `lore validate` reads `[validation] strict` itself (#112).
+    assert!(script.contains("lore validate --commit-msg-file \"$COMMIT_MSG_FILE\"\n"));
+    assert!(!script.contains("--strict"));
     assert!(script.contains("^Merge "));
 
     repo.lore()

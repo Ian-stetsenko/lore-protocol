@@ -88,16 +88,16 @@ impl HookScriptGenerator for BashHookScriptGenerator {
             lines.push(String::new());
         }
 
-        // Run validation against the commit message file
-        let strict_flag = if config.enforce { " --strict" } else { "" };
+        // Run validation against the commit message file. No --strict here:
+        // `lore validate` reads `[validation] strict` itself in hook mode, so
+        // the hook and `lore commit` share one switch and never need a
+        // reinstall when it changes (#112).
         lines.extend([
             "# Run Lore protocol validation against the commit message file".to_owned(),
             "if command -v lore &> /dev/null; then".to_owned(),
-            format!("  lore validate --commit-msg-file \"$COMMIT_MSG_FILE\"{strict_flag}"),
+            "  lore validate --commit-msg-file \"$COMMIT_MSG_FILE\"".to_owned(),
             "else".to_owned(),
-            format!(
-                "  npx --yes lore-protocol validate --commit-msg-file \"$COMMIT_MSG_FILE\"{strict_flag}"
-            ),
+            "  npx --yes lore-protocol validate --commit-msg-file \"$COMMIT_MSG_FILE\"".to_owned(),
             "fi".to_owned(),
             String::new(),
         ]);

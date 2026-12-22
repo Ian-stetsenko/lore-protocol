@@ -211,3 +211,110 @@ fn rejects_invalid_max_depth_values() {
         );
     }
 }
+
+// ---- describe('trace command --only') ----------------------------------------
+
+mod only {
+    use super::*;
+
+    /// root -Supersedes-> b -Depends-on-> c; root -Related-> d -Supersedes-> e
+    fn graph_commit(id: &str, refs: &[(&str, &str)]) -> RawCommit {
+        let mut trailers = format!("Lore-id: {id}");
+        for (key, target) in refs {
+            trailers.push_str(&format!("\n{key}: {target}"));
+        }
+        raw_commit()
+            .hash(&format!("hash-{id}"))
+            .trailers(&trailers)
+            .build()
+    }
+
+    fn graph() -> MockGitClient {
+        git_with(vec![
+            graph_commit(
+                "aaaaaaaa",
+                &[("Supersedes", "bbbbbbbb"), ("Related", "dddddddd")],
+            ),
+            graph_commit("bbbbbbbb", &[("Depends-on", "cccccccc")]),
+            graph_commit("cccccccc", &[]),
+            graph_commit("dddddddd", &[("Supersedes", "eeeeeeee")]),
+            graph_commit("eeeeeeee", &[]),
+        ])
+    }
+
+    fn trace_edges(extra: &[&str]) -> Vec<String> {
+        let mut args = vec!["aaaaaaaa"];
+        args.extend_from_slice(extra);
+        let out = run_trace(&graph(), &args).expect("trace runs");
+        out["edges"]
+            .as_array()
+            .expect("edges")
+            .iter()
+            .map(|e| {
+                format!(
+                    "{}-{}->{}",
+                    e["from"].as_str().unwrap(),
+                    e["relationship"].as_str().unwrap(),
+                    e["to"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_follow_all_three_relationships_by_default() {
+        assert_eq!(
+            trace_edges(&[]),
+            vec![
+                "aaaaaaaa-Supersedes->bbbbbbbb",
+                "aaaaaaaa-Related->dddddddd",
+                "bbbbbbbb-Depends-on->cccccccc",
+                "dddddddd-Supersedes->eeeeeeee",
+            ]
+        );
+    }
+
+    #[test]
+    fn should_neither_list_nor_traverse_related_with_only_supersedes() {
+        assert_eq!(
+            trace_edges(&["--only", "supersedes"]),
+            vec!["aaaaaaaa-Supersedes->bbbbbbbb"]
+        );
+    }
+
+    #[test]
+    fn should_follow_the_binding_lineage_with_only_supersedes_depends_on() {
+        assert_eq!(
+            trace_edges(&["--only", "supersedes,depends-on"]),
+            vec![
+                "aaaaaaaa-Supersedes->bbbbbbbb",
+                "bbbbbbbb-Depends-on->cccccccc",
+            ]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_canonical_edge_order_whatever_order_only_lists() {
+        assert_eq!(
+            trace_edges(&["--only", "Related,SUPERSEDES"]),
+            vec![
+                "aaaaaaaa-Supersedes->bbbbbbbb",
+                "aaaaaaaa-Related->dddddddd",
+                "dddddddd-Supersedes->eeeeeeee",
+            ]
+        );
+    }
+
+    #[test]
+    fn should_reject_non_relationship_values() {
+        for value in ["constraint", "lore-id", "", "supersedes,bogus"] {
+            let err = Cli::try_parse_from(["lore", "trace", "aaaaaaaa", "--only", value])
+                .expect_err("rejected");
+            assert!(
+                err.to_string()
+                    .contains("Expected trailer keys from supersedes, depends-on, related"),
+                "{value:?}: {err}"
+            );
+        }
+    }
+}

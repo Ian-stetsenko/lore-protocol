@@ -6,7 +6,7 @@ import type { TrailerParser } from './trailer-parser.js';
  * Raw values: the parser interprets them the way git does.
  */
 export interface PendingMessageSettings {
-  /** `core.commentChar`, or null when unset. */
+  /** `core.commentString` (git 2.45+) or `core.commentChar`, or null when neither is set. */
   readonly commentChar: string | null;
   /** `commit.cleanup`, or null when unset. */
   readonly cleanupMode: string | null;
@@ -15,12 +15,6 @@ export interface PendingMessageSettings {
 }
 
 interface CleanupSteps {
-  /**
-   * git cuts at the scissors line for `-v`, and for cleanup=scissors when an
-   * editor was used. The hook cannot see `-v`, and git writes a scissors line
-   * only into an edited message, so this follows "an editor was used".
-   */
-  readonly truncateAtScissors: boolean;
   readonly stripComments: boolean;
   readonly normalizeWhitespace: boolean;
 }
@@ -36,31 +30,27 @@ const SCISSORS_TEXT = ' ------------------------ >8 ------------------------';
 const PENDING_COMMIT_HASH = '(pending)';
 const DEFAULT_CLEANUP_MODE = 'default';
 
-const LINE_ENDING_CARRIAGE_RETURNS = /\r+(?=\n|$)/g;
-/** git's isspace(): ASCII whitespace only. */
-const TRAILING_WHITESPACE = /[ \t\v\f\r]+$/;
-const BLANK_LINE = /^[ \t\v\f\r]*$/;
+const LINE_ENDING_CARRIAGE_RETURN = /\r+$/;
+/** git's isspace(): space, tab, CR and LF only (not \v or \f). */
+const TRAILING_WHITESPACE = /[ \t\r]+$/;
+const BLANK_LINE = /^[ \t\r]*$/;
 
 /**
  * `commit.cleanup` modes (git-commit(1) --cleanup). An unknown value makes git
  * refuse the commit before the hook runs, so it falls back to `default`.
  */
 const CLEANUP_STEPS: Readonly<Record<string, (isEditorUsed: boolean) => CleanupSteps>> = {
-  verbatim: (isEditorUsed) => ({ truncateAtScissors: isEditorUsed, stripComments: false, normalizeWhitespace: false }),
-  whitespace: (isEditorUsed) => ({ truncateAtScissors: isEditorUsed, stripComments: false, normalizeWhitespace: true }),
-  scissors: (isEditorUsed) => ({ truncateAtScissors: isEditorUsed, stripComments: false, normalizeWhitespace: true }),
-  strip: (isEditorUsed) => ({ truncateAtScissors: isEditorUsed, stripComments: true, normalizeWhitespace: true }),
-  default: (isEditorUsed) => ({
-    truncateAtScissors: isEditorUsed,
-    stripComments: isEditorUsed,
-    normalizeWhitespace: true,
-  }),
+  verbatim: () => ({ stripComments: false, normalizeWhitespace: false }),
+  whitespace: () => ({ stripComments: false, normalizeWhitespace: true }),
+  scissors: () => ({ stripComments: false, normalizeWhitespace: true }),
+  strip: () => ({ stripComments: true, normalizeWhitespace: true }),
+  default: (isEditorUsed) => ({ stripComments: isEditorUsed, normalizeWhitespace: true }),
 };
 
 /**
  * Turns the commit-msg hook's message file into the RawCommit that
  * `git log` will report once the commit exists, so hook mode and range mode
- * validate the same message (#122).
+ * validate the same message in the usual flows (#122).
  *
  * git runs the hook on COMMIT_EDITMSG before its cleanup, so the file can
  * still hold comment lines and, with `commit -v`, a scissors line and a diff.
@@ -69,13 +59,14 @@ const CLEANUP_STEPS: Readonly<Record<string, (isEditorUsed: boolean) => CleanupS
  * Comment lines that the cleanup keeps (`-m`, `cleanup=whitespace`) stay in
  * the body but are skipped when looking for trailers, as `%(trailers)` does.
  *
- * Known limit: `git commit --cleanup=<mode>` is not visible to the hook, so
- * only `commit.cleanup` is honoured. Whether `-v` was passed is not visible
- * either: the file is cut at a scissors line whenever an editor was used,
- * which is the only time git writes one.
+ * Known limits: `git commit --cleanup=<mode>` is not visible to the hook, so
+ * only `commit.cleanup` is honoured. "An editor was used" is read from
+ * GIT_EDITOR (`:` means no editor) or from git's verbose template; with
+ * GIT_EDITOR=: exported and no `-v`, git still strips the template's comment
+ * lines but the parser keeps them (trailers are still found).
  *
  * GRASP: Pure Fabrication -- git's cleanup rules have no domain owner.
- * SOLID: SRP -- parses the message only; reading config and env is the caller's job.
+ * SOLID: SRP -- parses the message only; reading config and env is PendingCommitReader's job.
  */
 export class PendingCommitMessageParser {
   constructor(
@@ -84,9 +75,17 @@ export class PendingCommitMessageParser {
   ) {}
 
   parse(content: string, settings: PendingMessageSettings): RawCommit {
-    const isEditorUsed = settings.gitEditor !== NO_EDITOR;
-    const lines = content.replace(LINE_ENDING_CARRIAGE_RETURNS, '').split('\n');
-    const commentPrefix = resolveCommentPrefix(settings.commentChar, lines, isEditorUsed);
+    const rawLines = content.split('\n');
+    const commentPrefix = resolveCommentPrefix(settings, rawLines);
+    const scissorsIndex = commentPrefix === null ? -1 : findVerboseScissors(rawLines, commentPrefix);
+    // git writes the verbose template only when it set up an editor, even one
+    // that is `:`, so a scissors pair also means "an editor was used".
+    const isEditorUsed = settings.gitEditor !== NO_EDITOR || scissorsIndex !== -1;
+    const keptLines = scissorsIndex === -1 ? rawLines : rawLines.slice(0, scissorsIndex);
+    // Under verbatim git keeps line-ending CRs; dropping them here only
+    // matches what GitClient and TrailerParser see after normalising.
+    const lines = keptLines.map((line) => line.replace(LINE_ENDING_CARRIAGE_RETURN, ''));
+
     const steps = resolveCleanupSteps(settings.cleanupMode, isEditorUsed);
     const { subject, body } = splitSubjectAndBody(cleanUp(lines, commentPrefix, steps));
     const logCommentPrefix = resolveLogCommentPrefix(settings.commentChar);
@@ -108,22 +107,34 @@ export class PendingCommitMessageParser {
  * The comment prefix git will use, or null when no line can be a comment
  * (`auto` without an editor: git picks a character no line starts with).
  */
-function resolveCommentPrefix(
-  commentChar: string | null,
-  lines: readonly string[],
-  isEditorUsed: boolean,
-): string | null {
+function resolveCommentPrefix(settings: PendingMessageSettings, rawLines: readonly string[]): string | null {
+  const { commentChar, gitEditor } = settings;
   if (!commentChar) {
     return DEFAULT_COMMENT_CHAR;
   }
   if (commentChar !== AUTO_COMMENT_CHAR) {
     return commentChar;
   }
-  const scissorsChar = lines.find(isAnyScissorsLine)?.[0];
+  const scissorsChar = [...AUTO_COMMENT_CANDIDATES].find((candidate) => findVerboseScissors(rawLines, candidate) !== -1);
   if (scissorsChar !== undefined) {
     return scissorsChar;
   }
-  return isEditorUsed ? inferTemplateCommentChar(lines) : null;
+  return gitEditor !== NO_EDITOR ? inferTemplateCommentChar(rawLines) : null;
+}
+
+/**
+ * Index of the scissors line git writes for `-v` and `cleanup=scissors`, or -1.
+ * git cuts there whether or not an editor ran, but only at a line ending in a
+ * bare LF, so the raw (CR-preserving) line must match exactly. It must be
+ * followed by git's own comment line ("Do not modify or remove the line
+ * above.", localised, so only the comment prefix is checked): a scissors line
+ * typed into a `-m` message is kept by git and is not cut here either.
+ */
+function findVerboseScissors(rawLines: readonly string[], commentPrefix: string): number {
+  const scissorsLine = `${commentPrefix}${SCISSORS_TEXT}`;
+  return rawLines.findIndex(
+    (line, index) => line === scissorsLine && (rawLines[index + 1] ?? '').startsWith(commentPrefix),
+  );
 }
 
 /**
@@ -136,10 +147,6 @@ function resolveLogCommentPrefix(commentChar: string | null): string {
 
 function withoutCommentLines(lines: readonly string[], commentPrefix: string): readonly string[] {
   return lines.filter((line) => !line.startsWith(commentPrefix));
-}
-
-function isAnyScissorsLine(line: string): boolean {
-  return AUTO_COMMENT_CANDIDATES.includes(line[0] ?? '') && line.slice(1) === SCISSORS_TEXT;
 }
 
 /** git's template comments close the file, so the last line starts with the chosen character. */
@@ -155,19 +162,8 @@ function resolveCleanupSteps(cleanupMode: string | null, isEditorUsed: boolean):
 }
 
 function cleanUp(lines: readonly string[], commentPrefix: string | null, steps: CleanupSteps): readonly string[] {
-  let result = lines;
-  if (commentPrefix !== null && steps.truncateAtScissors) {
-    result = truncateAtScissors(result, commentPrefix);
-  }
-  if (commentPrefix !== null && steps.stripComments) {
-    result = withoutCommentLines(result, commentPrefix);
-  }
+  const result = commentPrefix !== null && steps.stripComments ? withoutCommentLines(lines, commentPrefix) : lines;
   return steps.normalizeWhitespace ? normalizeWhitespace(result) : result;
-}
-
-function truncateAtScissors(lines: readonly string[], commentPrefix: string): readonly string[] {
-  const scissorsIndex = lines.indexOf(`${commentPrefix}${SCISSORS_TEXT}`);
-  return scissorsIndex === -1 ? lines : lines.slice(0, scissorsIndex);
 }
 
 /**

@@ -6,6 +6,7 @@ import { Command } from 'commander';
 import { registerValidateCommand } from '../../../src/commands/validate.js';
 import { TrailerParser } from '../../../src/services/trailer-parser.js';
 import { PendingCommitMessageParser } from '../../../src/services/pending-commit-message-parser.js';
+import { PendingCommitReader } from '../../../src/services/pending-commit-reader.js';
 import { Validator } from '../../../src/services/validator.js';
 import { JsonFormatter } from '../../../src/formatters/json-formatter.js';
 import type { AtomRepository } from '../../../src/services/atom-repository.js';
@@ -65,9 +66,7 @@ describe('lore validate --commit-msg-file with CRLF line endings', () => {
     registerValidateCommand(program, {
       validator: new Validator(trailerParser, {} as AtomRepository, DEFAULT_CONFIG),
       gitClient: {} as IGitClient,
-      gitConfigReader: { getConfig: async () => null },
-      pendingMessageParser: new PendingCommitMessageParser(trailerParser),
-      env: {},
+      pendingCommitReader: new PendingCommitReader({ getConfig: async () => null }, new PendingCommitMessageParser(trailerParser), undefined),
       getFormatter: () => new JsonFormatter(),
       configStrict: false,
     });

@@ -2,8 +2,7 @@ import type { Command } from 'commander';
 import type { Validator } from '../services/validator.js';
 import type { IGitClient, RawCommit } from '../interfaces/git-client.js';
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
-import type { IGitConfigReader } from '../interfaces/git-config-reader.js';
-import type { PendingCommitMessageParser } from '../services/pending-commit-message-parser.js';
+import type { PendingCommitReader } from '../services/pending-commit-reader.js';
 import type { CommitValidationResult, FormattableValidationResult, ValidationIssue } from '../types/output.js';
 import { LoreError } from '../util/errors.js';
 import {
@@ -11,16 +10,12 @@ import {
   EXIT_CODE_VALIDATION_ERROR,
   EXIT_CODE_VALIDATION_WARNINGS,
 } from '../util/constants.js';
-import { readFile } from 'node:fs/promises';
 import { parseFilePath } from './helpers/option-parsers.js';
 
 interface ValidateCommandDeps {
   readonly validator: Validator;
   readonly gitClient: IGitClient;
-  readonly gitConfigReader: IGitConfigReader;
-  readonly pendingMessageParser: PendingCommitMessageParser;
-  /** The process environment: git tells the hook whether an editor was used through GIT_EDITOR. */
-  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly pendingCommitReader: PendingCommitReader;
   readonly getFormatter: () => IOutputFormatter;
   /** `[validation] strict`: in hook mode, acts as if `--strict` were passed. */
   readonly configStrict: boolean;
@@ -52,7 +47,7 @@ interface ValidateCommandOptions {
  * Hook mode parses the message file the way git will store it (comment lines,
  * scissors and whitespace cleaned up per `core.commentChar` / `commit.cleanup`,
  * trailers read from the body only), so it reports what range mode reports
- * once the commit exists (#122).
+ * once the commit exists, in the usual flows (#122).
  */
 export function registerValidateCommand(
   program: Command,
@@ -74,7 +69,7 @@ export function registerValidateCommand(
 
       if (isHookMode) {
         // Hook mode: validate the pending message as git will store it (#122)
-        rawCommits = [await readPendingCommit(commitMsgFile, deps)];
+        rawCommits = [await deps.pendingCommitReader.read(commitMsgFile)];
       } else {
         // Normal mode: validate commits from git history
         if (range !== undefined && options.from !== undefined) {
@@ -157,23 +152,6 @@ export function registerValidateCommand(
         process.exitCode = exitCode;
       }
     });
-}
-
-/**
- * Read the hook's message file together with the git settings that decide
- * how git cleans it up, and parse it into the commit git will create.
- */
-async function readPendingCommit(commitMsgFile: string, deps: ValidateCommandDeps): Promise<RawCommit> {
-  const [content, commentChar, cleanupMode] = await Promise.all([
-    readFile(commitMsgFile, 'utf-8'),
-    deps.gitConfigReader.getConfig('core.commentChar'),
-    deps.gitConfigReader.getConfig('commit.cleanup'),
-  ]);
-  return deps.pendingMessageParser.parse(content, {
-    commentChar,
-    cleanupMode,
-    gitEditor: deps.env.GIT_EDITOR,
-  });
 }
 
 /**

@@ -7,6 +7,7 @@ import type { IGitClient, RawCommit } from '../../../src/interfaces/git-client.j
 import type { IOutputFormatter } from '../../../src/interfaces/output-formatter.js';
 import { TrailerParser } from '../../../src/services/trailer-parser.js';
 import { PendingCommitMessageParser } from '../../../src/services/pending-commit-message-parser.js';
+import { PendingCommitReader } from '../../../src/services/pending-commit-reader.js';
 import type { CommitValidationResult, ValidationIssue } from '../../../src/types/output.js';
 
 vi.mock('node:fs/promises', () => ({
@@ -76,9 +77,7 @@ function buildHarness(
   registerValidateCommand(program, {
     validator,
     gitClient,
-    gitConfigReader: { getConfig: vi.fn().mockResolvedValue(null) },
-    pendingMessageParser,
-    env: {},
+    pendingCommitReader: new PendingCommitReader({ getConfig: vi.fn().mockResolvedValue(null) }, pendingMessageParser, undefined),
     getFormatter: () => formatter,
     configStrict,
   });

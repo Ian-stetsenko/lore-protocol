@@ -132,9 +132,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/interfaces/git-config-reader.ts`
 - **Contains**: `IGitConfigReader` interface (`getConfig(key)`: the effective value or null when unset).
-- **Single Responsibility**: Reads single git configuration values. Kept apart from `IGitClient` (ISP) because hook-mode `validate` only needs `core.commentChar` and `commit.cleanup`.
+- **Single Responsibility**: Reads single git configuration values. Kept apart from `IGitClient` (ISP) because hook-mode `validate` only needs a few cleanup settings.
 - **Dependencies**: None.
-- **Dependents**: `GitClient` (implements), `validate.ts`.
+- **Dependents**: `GitClient` (implements), `PendingCommitReader`.
 
 #### `src/interfaces/config-loader.ts`
 - **Contains**: `IConfigLoader` interface.
@@ -283,12 +283,25 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/services/pending-commit-message-parser.ts`
 - **Contains**: `PendingCommitMessageParser` class, `PendingMessageSettings` interface.
-- **Single Responsibility**: Turns the commit-msg hook's message file into the `RawCommit` that `git log` will report once the commit exists (#122). git runs the hook before its own cleanup, so the file can still hold comment lines and, with `commit -v`, a scissors line plus the diff. The parser mirrors git: it cuts at `<commentChar> ------------------------ >8 ------------------------` when an editor was used; strips comment lines under `commit.cleanup=strip`, or under the default mode when an editor was used (`GIT_EDITOR` is `:` in the hook's environment for `-m`, `-F` and `--no-edit`, which keep `#` lines); keeps them for `whitespace`, `scissors` and `verbatim`; and applies git's whitespace cleanup except under `verbatim`. It then splits the subject (first paragraph, lines joined with spaces, like `%s`) from the body (`%b`) and takes trailers from the body only, skipping comment lines as `%(trailers)` does. `core.commentChar=auto` is inferred from the scissors line, else from the template's last line, else `#`.
-- **Known limit**: the `git commit --cleanup=<mode>` flag and `-v` are invisible to the hook; only `commit.cleanup` is honoured.
-- **Pattern**: Pure Fabrication (GRASP). Pure: config values and `GIT_EDITOR` arrive in `PendingMessageSettings`; the clock is injected.
+- **Single Responsibility**: Turns the commit-msg hook's message file into the `RawCommit` that `git log` will report once the commit exists (#122). git runs the hook before its own cleanup, so the file can still hold comment lines and, with `commit -v`, a scissors line plus the diff. The parser mirrors git:
+  - It cuts at `<commentChar> ------------------------ >8 ------------------------` when that line ends in a bare LF (git does not cut at a CRLF one) and is followed by a comment line (git's "Do not modify or remove the line above.", which is localised). git cuts there with or without an editor; a scissors line typed into a `-m` message has no such comment after it and is kept, as git keeps it.
+  - "An editor was used" means `GIT_EDITOR` is not `:` (git sets `:` for `-m`, `-F` and `--no-edit`) or the verbose scissors pair is present (git writes its template only when it set up an editor).
+  - Comment lines are stripped under `commit.cleanup=strip`, or under the default mode when an editor was used; `whitespace`, `scissors` and `verbatim` keep them. git's stripspace (trailing space/tab/CR, collapsed and trimmed blank lines) applies except under `verbatim`.
+  - Subject = first paragraph, lines joined with spaces (`%s`); body = the rest (`%b`); trailers = `TrailerParser.extractTrailerBlock(body)` with comment lines skipped, as `%(trailers)` does.
+  - `core.commentChar=auto` is inferred from the scissors pair, else from the template's last line, else `#`; without an editor, no line is a comment.
+- **Known limits**: the `git commit --cleanup=<mode>` flag is invisible to the hook (only `commit.cleanup` is honoured). With `GIT_EDITOR=:` exported and no `-v`, git still strips its template's comment lines but the parser keeps them; trailers are still found, `message-length` may count them.
+- **Pattern**: Pure Fabrication (GRASP). Pure: settings arrive in `PendingMessageSettings`; the clock is injected.
 - **Dependencies**: `TrailerParser` (`extractTrailerBlock`), `RawCommit`.
-- **Dependents**: `validate.ts`, `main.ts`.
+- **Dependents**: `PendingCommitReader`, `main.ts`.
 - **Key methods**: `parse(content, settings)`.
+
+#### `src/services/pending-commit-reader.ts`
+- **Contains**: `PendingCommitReader` class.
+- **Single Responsibility**: Reads the hook's message file plus `core.commentString` (git 2.45+, preferred), `core.commentChar` and `commit.cleanup` through `IGitConfigReader`, and passes them with the injected `GIT_EDITOR` value to `PendingCommitMessageParser`.
+- **Pattern**: Information Expert for which git settings matter to the cleanup; keeps `validate.ts` a thin controller.
+- **Dependencies**: `IGitConfigReader`, `PendingCommitMessageParser`, Node.js `fs/promises`.
+- **Dependents**: `validate.ts`, `main.ts` (which injects `process.env.GIT_EDITOR` only).
+- **Key methods**: `read(commitMsgFile)`.
 
 #### `src/services/config-loader.ts`
 - **Contains**: `ConfigLoader` class.
@@ -459,8 +472,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
 - **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
-- **Hook mode parsing**: reads the file, `core.commentChar` and `commit.cleanup` (through `IGitConfigReader`) and the injected `env.GIT_EDITOR`, and hands them to `PendingCommitMessageParser`, so hook mode reports what range mode reports after the commit (#122).
-- **Dependencies**: `Validator`, `IGitClient`, `IGitConfigReader`, `PendingCommitMessageParser`, `IOutputFormatter`, `option-parsers.ts`, types.
+- **Hook mode parsing**: delegates to `PendingCommitReader.read(file)`, so in the usual flows hook mode reports what range mode reports after the commit (#122).
+- **Dependencies**: `Validator`, `IGitClient`, `PendingCommitReader`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`
 - **Contains**: `registerSquashCommand()` function.

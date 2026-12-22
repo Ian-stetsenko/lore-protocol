@@ -218,7 +218,7 @@ skip_patterns = ["^Merge "]
 
 The commit-msg hook (`lore hooks install`) blocks on errors. Warnings block only under `[validation] strict = true`, which `lore commit` applies the same way before it runs `git commit`.
 
-The hook validates the message as git will store it: comment lines, the `git commit -v` diff below the scissors line and extra whitespace are cleaned up first, following `core.commentChar` and `commit.cleanup`, and trailers are read from the body only. So the hook reports the same issues `lore validate` reports once the commit exists. A `--cleanup=<mode>` flag on `git commit` itself is not visible to the hook; set `commit.cleanup` instead.
+The hook validates the message as git will store it: comment lines, the `git commit -v` diff below the scissors line and extra whitespace are cleaned up first, following `core.commentChar` (or `core.commentString`) and `commit.cleanup`, and trailers are read from the body only. So, in the usual flows, the hook reports the same issues `lore validate` reports once the commit exists. Two cases the hook cannot see: a `--cleanup=<mode>` flag on `git commit` itself (set `commit.cleanup` instead), and an exported `GIT_EDITOR=:` while git still writes its template (for example `git commit --amend` without `-v`): git strips the template's comment lines but the hook keeps them. Trailers are still found then, but `message-length` may count those lines.
 
 ## Environment Variables
 

@@ -574,6 +574,214 @@ fn message_lengths(repo: &Repo) {
     repo.git(&["commit", "-q", "--cleanup=verbatim", "-F", "msg-51.txt"]);
 }
 
+/// A file renamed twice, with atoms recorded under each name (#131-#133),
+/// a rename commit without a Lore-id, and a directory named without a slash.
+fn renamed_files(repo: &Repo) {
+    repo.commit_at("README.md", "chore: initial commit", DATE_OLD);
+    repo.commit_at(
+        "src/old.js",
+        &atom_message(
+            "feat(app): first name",
+            &["Lore-id: 1111aaaa", "Constraint: keep the old api"],
+        ),
+        DATE_OLD,
+    );
+    repo.git(&["mv", "src/old.js", "src/mid.js"]);
+    repo.git(&["commit", "-q", "-m", "chore: rename without lore"]);
+    repo.commit(
+        "src/mid.js",
+        &atom_message(
+            "fix(app): middle name",
+            &["Lore-id: 2222aaaa", "Rejected: global state | races"],
+        ),
+    );
+    repo.git(&["mv", "src/mid.js", "src/new.js"]);
+    repo.git(&[
+        "commit",
+        "-q",
+        "-m",
+        "refactor(app): final name\n\nLore-id: 3333aaaa\nDirective: keep it pure",
+    ]);
+    repo.commit(
+        "src/new.js",
+        &atom_message("feat(app): latest", &["Lore-id: 4444aaaa", "Tested: unit"]),
+    );
+}
+
+/// Several superseders of one atom with distinct author dates, a date tie,
+/// and a chain (#126, #137).
+fn several_superseders(repo: &Repo) {
+    repo.commit_at("README.md", "chore: initial commit", DATE_OLD);
+    repo.commit_at(
+        "src/a.ts",
+        &atom_message("feat: target", &["Lore-id: aaaaaaaa", "Constraint: old"]),
+        "2024-01-10T10:00:00+00:00",
+    );
+    // The later superseder is committed first, so input order differs from date order.
+    repo.commit_at(
+        "src/b.ts",
+        &atom_message(
+            "feat: later superseder",
+            &["Lore-id: 22222222", "Supersedes: aaaaaaaa"],
+        ),
+        "2024-03-10T10:00:00+00:00",
+    );
+    repo.git_with_dates(
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "feat: earlier superseder\n\nLore-id: 11111111\nSupersedes: aaaaaaaa",
+        ],
+        "2024-02-10T10:00:00+00:00",
+        "2024-04-01T10:00:00+00:00",
+    );
+    repo.commit_at(
+        "src/c.ts",
+        &atom_message(
+            "feat: tie target",
+            &["Lore-id: bbbbbbbb", "Constraint: tie"],
+        ),
+        "2024-01-10T10:00:00+00:00",
+    );
+    for id in ["ffff0000", "0000beef"] {
+        repo.commit_at(
+            &format!("src/tie-{id}.ts"),
+            &atom_message(
+                "feat: tie",
+                &[&format!("Lore-id: {id}"), "Supersedes: bbbbbbbb"],
+            ),
+            "2024-05-10T10:00:00+00:00",
+        );
+    }
+    repo.commit(
+        "src/d.ts",
+        &atom_message(
+            "feat: chain head",
+            &["Lore-id: cccccccc", "Supersedes: 11111111"],
+        ),
+    );
+}
+
+/// Empty commits carrying decisions or only Supersedes, and a merge (#129,
+/// #138), plus nothing staged for `commit --allow-empty`.
+fn empty_commits(repo: &Repo) {
+    linear_seeded(repo);
+    repo.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "chore: decision on nothing\n\nLore-id: e0000001\nConstraint: a\nConstraint: b\nDirective: c",
+    ]);
+    repo.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "chore: retire\n\nLore-id: e0000002\nSupersedes: aaaa1111",
+    ]);
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.commit("side.md", "docs: side");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "side",
+        "-m",
+        "merge: side\n\nLore-id: e0000003\nConstraint: merged",
+    ]);
+}
+
+/// Decision atoms whose files are gone from HEAD (#127), with non-ASCII and
+/// space-containing names listed unquoted (#140).
+fn orphaned_atoms(repo: &Repo) {
+    repo.commit_at("README.md", "chore: initial commit", DATE_OLD);
+    repo.commit(
+        "src/gone.ts",
+        &atom_message("feat: gone", &["Lore-id: 0aaa0001", "Constraint: c"]),
+    );
+    repo.commit(
+        "src/caf\u{e9} file.ts",
+        &atom_message("feat: accented", &["Lore-id: 0aaa0002", "Rejected: x | y"]),
+    );
+    repo.commit(
+        "src/kept.ts",
+        &atom_message("feat: kept", &["Lore-id: 0aaa0003", "Directive: d"]),
+    );
+    for file in ["a.ts", "b.ts", "c.ts", "d.ts"] {
+        repo.write(&format!("many/{file}"), file);
+    }
+    repo.git(&["add", "-A"]);
+    repo.git(&[
+        "commit",
+        "-q",
+        "-m",
+        "feat: many\n\nLore-id: 0aaa0004\nConstraint: many",
+    ]);
+    repo.git(&[
+        "rm",
+        "-q",
+        "-r",
+        "src/gone.ts",
+        "src/caf\u{e9} file.ts",
+        "many",
+    ]);
+    repo.git(&["commit", "-q", "-m", "chore: remove files"]);
+}
+
+/// A user config that would change parsed git output without the pins (#139).
+fn hostile_user_config(repo: &Repo) {
+    linear_seeded(repo);
+    for (key, value) in [
+        ("diff.relative", "true"),
+        ("log.follow", "true"),
+        ("log.showRoot", "false"),
+        ("log.date", "relative"),
+        ("format.pretty", "oneline"),
+        ("log.abbrevCommit", "true"),
+        ("log.decorate", "full"),
+        ("core.quotePath", "true"),
+    ] {
+        repo.git(&["config", key, value]);
+    }
+}
+
+/// Hook-mode message files exercising git's cleanup (#130).
+fn hook_cleanup_messages(repo: &Repo) {
+    linear_seeded(repo);
+    let template = "\n# Please enter the commit message for your changes.\n#\n# On branch main\n";
+    repo.write(
+        "msg-template.txt",
+        &format!("feat: x\n\nLore-id: abcdef12\n{template}"),
+    );
+    repo.write(
+        "msg-verbose.txt",
+        &format!("feat: x\n\nLore-id: abcdef12\n{template}# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\ndiff --git a/f b/f\n+Confidence: bogus\n"),
+    );
+    repo.write("msg-subject-trailer.txt", "Confidence: bogus\n");
+    repo.write(
+        "msg-comment-trailer.txt",
+        "feat: x\n\n# note\nLore-id: abcdef12\n",
+    );
+    repo.write(
+        "msg-semicolon.txt",
+        "feat: x\n\n# kept\n\nLore-id: abcdef12\n; comment\n",
+    );
+}
+
+fn hook_cleanup_with_comment_char(repo: &Repo) {
+    hook_cleanup_messages(repo);
+    repo.git(&["config", "core.commentChar", ";"]);
+}
+
+fn hook_cleanup_with_strip(repo: &Repo) {
+    hook_cleanup_messages(repo);
+    repo.git(&["config", "commit.cleanup", "strip"]);
+}
+
 // ---- running ---------------------------------------------------------------
 
 struct Run {
@@ -946,27 +1154,11 @@ fn read_only_cases(path: &str, line: &str, root_id: &str) -> Vec<Case> {
     ])
 }
 
-/// Path queries that fail on an unborn HEAD crash TS with an unhandled
-/// rejection (exit 1 and a Node stack trace), because their superseding-atom
-/// walk fails too and is never awaited. Rust reports the git error (exit 2);
-/// see "Failing path queries" in `rust/README.md`.
-const PATH_QUERY_COMMANDS: [&str; 6] = [
-    "context",
-    "constraints",
-    "rejected",
-    "directives",
-    "tested",
-    "coverage",
-];
-
 #[test]
 fn parity_on_an_unborn_repository() {
     assert_parity(
         unborn,
-        read_only_cases("README.md", "README.md:1", "aaaa1111")
-            .into_iter()
-            .filter(|c| !PATH_QUERY_COMMANDS.contains(&c.args[0].as_str()))
-            .collect(),
+        read_only_cases("README.md", "README.md:1", "aaaa1111"),
     );
 }
 
@@ -1621,4 +1813,163 @@ fn parity_for_the_doctor_hook_check() {
             case(&["init"]),
         ]),
     );
+}
+
+#[test]
+fn parity_for_follow_renames() {
+    let commands = ["context", "constraints", "rejected", "directives", "tested"];
+    let mut cases: Vec<Case> = commands
+        .iter()
+        .map(|name| case(&[name, "src/new.js", "--follow-renames"]))
+        .collect();
+    cases.extend(vec![
+        case(&["context", "src/new.js"]),
+        case(&["context", "src/old.js", "--follow-renames"]),
+        case(&["context", "new.js", "--follow-renames"]).cwd("src"),
+        case(&[
+            "context",
+            "src/new.js",
+            "--follow-renames",
+            "--max-commits",
+            "2",
+        ]),
+        case(&[
+            "context",
+            "src/new.js",
+            "--follow-renames",
+            "--author",
+            "LORE@example.com",
+        ]),
+        case(&["context", "src/new.js:1", "--follow-renames"]),
+        case(&["context", "src", "--follow-renames"]),
+        case(&["context", "src/", "--follow-renames"]),
+        case(&["context", "src/*.js", "--follow-renames"]),
+        case(&["context", "--scope", "app", "--follow-renames"]),
+        case(&["log", "src/new.js", "--follow-renames"]),
+        case(&["log", "src/new.js", "--follow-renames", "--limit", "1"]),
+        case(&["log", "--follow-renames"]),
+        case(&["log", "src/new.js", "README.md", "--follow-renames"]),
+        case(&["log", "src/new.js:1", "--follow-renames"]),
+        case(&["log", "src", "--follow-renames"]),
+        case(&["why", "src/new.js:1"]),
+    ]);
+    assert_parity(renamed_files, both_formats(cases));
+}
+
+#[test]
+fn parity_for_the_earliest_superseder() {
+    assert_parity(
+        several_superseders,
+        both_formats(vec![
+            case(&["log"]),
+            case(&["context", "src", "--all"]),
+            case(&["context", "src/a.ts", "--all"]),
+            case(&["search", "--all"]),
+            case(&["search", "--all", "--max-commits", "3"]),
+            case(&["trace", "cccccccc"]),
+            case(&["stale"]),
+            case(&["doctor"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_empty_commits() {
+    let mut cases = both_formats(vec![
+        case(&["validate", "--last", "6"]),
+        case(&["validate", "--last", "6", "--strict"]),
+        case(&["validate", "HEAD~1"]),
+        case(&["log", "--max-commits", "3"]),
+        case(&["context", "src", "--all"]),
+    ]);
+    cases.extend(
+        both_formats(vec![
+            case(&["commit", "--intent", "feat: nothing staged"]),
+            case(&[
+                "commit",
+                "--allow-empty",
+                "--intent",
+                "chore: retire",
+                "--supersedes",
+                "bbbb2222",
+            ]),
+            case(&[
+                "commit",
+                "--allow-empty",
+                "--intent",
+                "chore: decide",
+                "--constraint",
+                "c",
+                "--rejected",
+                "a | b",
+            ]),
+            case(&[
+                "commit",
+                "--amend",
+                "--allow-empty",
+                "--intent",
+                "chore: amend",
+                "--directive",
+                "d",
+            ]),
+            case(&["commit", "--amend", "--no-edit", "--allow-empty"]),
+        ])
+        .into_iter()
+        .map(|c| c.compare(Compare::GeneratedIds)),
+    );
+    assert_parity(empty_commits, cases);
+}
+
+#[test]
+fn parity_for_orphaned_atoms_and_unquoted_paths() {
+    assert_parity(
+        orphaned_atoms,
+        both_formats(vec![
+            case(&["doctor"]),
+            case(&["doctor"]).cwd("src"),
+            case(&["log", "--max-commits", "3"]),
+            case(&["context", "src", "--all"]),
+            case(&["stale", "--drift", "0"]),
+            case(&["validate", "--last", "5"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_with_a_hostile_user_config() {
+    assert_parity(
+        hostile_user_config,
+        both_formats(vec![
+            case(&["log"]),
+            case(&["context", "src/auth.ts"]),
+            case(&["context", "auth.ts"]).cwd("src"),
+            case(&["why", "src/auth.ts:1-2"]),
+            case(&["context", "src/auth.ts:1"]),
+            case(&["stale", "--drift", "0"]),
+            case(&["stale", "--drift", "0"]).cwd("src"),
+            case(&["validate", "--last", "4"]),
+            case(&["doctor"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_hook_message_cleanup() {
+    let cases = || {
+        both_formats(
+            [
+                "msg-template.txt",
+                "msg-verbose.txt",
+                "msg-subject-trailer.txt",
+                "msg-comment-trailer.txt",
+                "msg-semicolon.txt",
+            ]
+            .into_iter()
+            .map(|file| case(&["validate", "--commit-msg-file", file]))
+            .collect(),
+        )
+    };
+    assert_parity(hook_cleanup_messages, cases());
+    assert_parity(hook_cleanup_with_comment_char, cases());
+    assert_parity(hook_cleanup_with_strip, cases());
 }

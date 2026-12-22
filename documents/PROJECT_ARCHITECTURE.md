@@ -180,6 +180,13 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependencies**: `domain.ts` (type imports only).
 - **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `init.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
+#### `src/util/trailer-presence.ts`
+- **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
+- **Single Responsibility**: Says whether an atom carries a trailer: an array trailer with at least one value, an enum trailer that is not null, or a non-empty Lore-id. Any other key is never present. Custom trailers are never consulted.
+- **Pattern**: GRASP Pure Fabrication (`LoreAtom` is plain data).
+- **Dependencies**: `constants.ts`, `domain.ts` (type imports only).
+- **Dependents**: `SearchFilter` (`--has`), `path-query.ts` (drops atoms without a visible trailer).
+
 #### `src/util/duration.ts`
 - **Contains**: `parseDurationMs()` function, `MS_PER_DAY` constant.
 - **Single Responsibility**: Pure parsing of staleness duration strings (`^\d+(d|w|m|y)$`: days, weeks, 30-day months, 365-day years) into milliseconds. Returns `null` for invalid input, so each caller picks its own policy.
@@ -322,7 +329,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/search-filter.ts`
 - **Contains**: `SearchFilter` class.
 - **Single Responsibility**: Filtering and text matching logic for the `lore search` command. Extracted from `search.ts` per GRASP Controller (commands coordinate, not compute).
-- **Dependencies**: `LoreAtom`, `SearchOptions`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`.
+- **Dependencies**: `LoreAtom`, `SearchOptions`, `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, `trailer-presence.ts` (`atomHasTrailer` delegates to `hasTrailer`).
 - **Dependents**: `search.ts`, `main.ts`.
 
 ### Formatters Layer
@@ -345,8 +352,8 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/helpers/path-query.ts`
 - **Contains**: `PathQueryDeps` interface, `PathQueryCommandOptions` interface, `executePathQuery()` function, `addPathQueryOptions()` function.
-- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
-- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `errors.ts`, types.
+- **Single Responsibility**: Shared pipeline for path-scoped query commands. Implements a resolve -> query -> follow -> supersession -> filter -> format pipeline. Parameterized by `visibleTrailers` to control which trailers each command shows. When `visibleTrailers` is a list, atoms carrying none of those trailers are dropped (`hasAnyTrailer`); supersession is still resolved over the unfiltered atoms, so a superseding atom without a visible trailer still retires its targets, and `meta.total_atoms` counts the relevant atoms before supersession and `--limit`. The target is optional: `--scope <name>` takes precedence when given, and with neither a target nor `--scope` it throws `LoreError` (exit 1, `Missing target: pass a <target> path or --scope <name>.`) before any git work.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `PathResolver`, `IOutputFormatter`, `LoreConfig`, `option-parsers.ts`, `errors.ts`, `trailer-presence.ts`, types.
 - **Dependents**: `context.ts`, `constraints.ts`, `rejected.ts`, `directives.ts`, `tested.ts`.
 
 #### `src/commands/helpers/option-parsers.ts`
@@ -368,22 +375,22 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/constraints.ts`
 - **Contains**: `registerConstraintsCommand()` function.
-- **Single Responsibility**: Shows only `Constraint` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Constraint']`.
+- **Single Responsibility**: Shows only `Constraint` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Constraint']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/rejected.ts`
 - **Contains**: `registerRejectedCommand()` function.
-- **Single Responsibility**: Shows only `Rejected` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Rejected']`.
+- **Single Responsibility**: Shows only `Rejected` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Rejected']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/directives.ts`
 - **Contains**: `registerDirectivesCommand()` function.
-- **Single Responsibility**: Shows only `Directive` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Directive']`.
+- **Single Responsibility**: Shows only `Directive` trailers, and only atoms that carry one. Delegates to `executePathQuery()` with `visibleTrailers: ['Directive']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/tested.ts`
 - **Contains**: `registerTestedCommand()` function.
-- **Single Responsibility**: Shows `Tested` and `Not-tested` trailers. Delegates to `executePathQuery()` with `visibleTrailers: ['Tested', 'Not-tested']`.
+- **Single Responsibility**: Shows `Tested` and `Not-tested` trailers, and only atoms that carry at least one of them. Delegates to `executePathQuery()` with `visibleTrailers: ['Tested', 'Not-tested']`.
 - **Dependencies**: `path-query.ts`.
 
 #### `src/commands/why.ts`
@@ -475,9 +482,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 **How**: The pipeline steps are:
 1. Resolve target (path or scope).
 2. Query atoms via `AtomRepository`. The HEAD-wide superseding-atom walk (`findSupersedingAtoms()`) starts first and runs beside the query.
-3. Follow links if requested.
-4. Compute supersession against the query result and the superseding atoms.
-5. Filter superseded atoms.
+3. Follow links if requested, then keep only the atoms that carry at least one visible trailer (every atom when all are visible).
+4. Compute supersession against the unfiltered query result and the superseding atoms.
+5. Filter superseded atoms from the relevant ones.
 6. Format and output.
 
 Each command calls `executePathQuery()` with its specific `visibleTrailers` parameter, making the step-variation explicit.
@@ -576,7 +583,7 @@ Each command calls `executePathQuery()` with its specific `visibleTrailers` para
 - Adding a new path-scoped query command (e.g., `lore risks`) requires only a new file calling `executePathQuery()` with a different `visibleTrailers` list.
 
 **Gaps / Risks:**
-- `atomHasTrailer()` in `SearchFilter` uses a data-driven lookup via `ARRAY_TRAILER_KEYS` and `ENUM_TRAILER_KEYS`, which is OCP-compliant for standard trailer types.
+- `hasTrailer()` in `util/trailer-presence.ts` (used by `SearchFilter.atomHasTrailer()` and the path queries) uses a data-driven lookup via `ARRAY_TRAILER_KEYS` and `ENUM_TRAILER_KEYS`, which is OCP-compliant for standard trailer types.
 - `TextFormatter.formatTrailers()` has an `if` block for each trailer key. Adding a new trailer type requires modifying this method. A data-driven approach (iterating over `LORE_TRAILER_KEYS` with a config for display) would eliminate this.
 - `Validator.trailerHasValue()` has a `switch` over all trailer keys. Same structural issue.
 - The staleness signals in `StalenessDetector.analyze()` are hardcoded as five sequential method calls. A signal-registry approach would make it open for extension.
@@ -1126,7 +1133,7 @@ Multiple files contain hard-coded `switch`/`if` blocks that enumerate all traile
 
 | File | Location | Pattern |
 |------|----------|---------|
-| `search-filter.ts` | `atomHasTrailer()` | Data-driven via `ARRAY_TRAILER_KEYS`/`ENUM_TRAILER_KEYS` (resolved) |
+| `util/trailer-presence.ts` | `hasTrailer()` | Data-driven via `ARRAY_TRAILER_KEYS`/`ENUM_TRAILER_KEYS` (resolved) |
 | `text-formatter.ts` | `formatTrailers()` | `if(shouldShow(key))` for each key |
 | `json-formatter.ts` | `serializeTrailers()` | `if(shouldShow(key))` for each key |
 | `validator.ts` | `trailerHasValue()` | `switch(key)` over all keys |

@@ -1,6 +1,7 @@
 import type { LoreAtom, TrailerKey } from '../types/domain.js';
 import type { SearchOptions } from '../types/query.js';
 import { ARRAY_TRAILER_KEYS, ENUM_TRAILER_KEYS } from '../util/constants.js';
+import { hasTrailer } from '../util/trailer-presence.js';
 
 /**
  * Applies search filters to a collection of LoreAtoms.
@@ -55,27 +56,10 @@ export class SearchFilter {
 
   /**
    * Check if an atom has a non-empty value for the given trailer key.
-   * Uses data-driven lookup via ARRAY_TRAILER_KEYS and ENUM_TRAILER_KEYS
-   * instead of a per-key switch statement.
+   * Delegates to the shared trailer-presence predicate.
    */
   atomHasTrailer(atom: LoreAtom, trailerKey: TrailerKey): boolean {
-    if (trailerKey === 'Lore-id') {
-      return !!atom.trailers['Lore-id'];
-    }
-
-    // Array trailers: check length > 0
-    if ((ARRAY_TRAILER_KEYS as readonly string[]).includes(trailerKey)) {
-      const values = atom.trailers[trailerKey as (typeof ARRAY_TRAILER_KEYS)[number]];
-      return values.length > 0;
-    }
-
-    // Enum trailers: check not null
-    if ((ENUM_TRAILER_KEYS as readonly string[]).includes(trailerKey)) {
-      const value = atom.trailers[trailerKey as keyof typeof atom.trailers];
-      return value !== null;
-    }
-
-    return false;
+    return hasTrailer(atom.trailers, trailerKey);
   }
 
   /**

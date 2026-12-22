@@ -424,6 +424,17 @@ describe('TextFormatter', () => {
       expect(output).toContain('Intent exceeds 72 characters');
     });
 
+    it('should leave the rule id out of the text output', () => {
+      const withRule = formatter.formatError(1, [
+        { severity: 'error', rule: 'intent-length', message: 'Intent exceeds 72 characters (got 84)' },
+      ]);
+      const withoutRule = formatter.formatError(1, [
+        { severity: 'error', message: 'Intent exceeds 72 characters (got 84)' },
+      ]);
+
+      expect(withRule).toBe(withoutRule);
+    });
+
     it('should not show exit code when code is 0', () => {
       const output = formatter.formatError(0, [
         { severity: 'warning', message: 'Minor issue' },

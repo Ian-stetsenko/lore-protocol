@@ -171,6 +171,8 @@ async function main(): Promise<void> {
   registerLogCommand(program, {
     atomRepository,
     supersessionResolver,
+    pathResolver,
+    gitClient,
     getFormatter,
   });
 

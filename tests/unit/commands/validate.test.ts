@@ -98,7 +98,7 @@ describe('registerValidateCommand (issue #69 --from; --since removed in 0.8.0)',
 
     expect(h.log).toHaveBeenCalledTimes(1);
     expect(h.log).toHaveBeenCalledWith(['main..HEAD']);
-    expect(h.validate).toHaveBeenCalledWith(commits);
+    expect(h.validate).toHaveBeenCalledWith(commits, { filesKnown: true });
   });
 
   it('validates the same commits as the equivalent positional range', async () => {

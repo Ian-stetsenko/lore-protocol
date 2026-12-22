@@ -264,9 +264,9 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/services/empty-commit-rule.ts`
 - **Contains**: `findEmptyCommitTrailerIssues(countOf)` pure function.
-- **Single Responsibility**: The `empty-commit-trailers` rule: one `warning` when a commit that changes no files carries `Constraint`, `Rejected` or `Directive` values (`DECISION_TRAILER_KEYS`), because path queries never show a file-less commit. The message names each trailer with its count, for example `... never show its Constraint (2), Directive (1). ...`. A sibling of `trailer-count-rule.ts`, so `lore validate` can share it.
+- **Single Responsibility**: The `empty-commit-trailers` rule: one `warning` when a commit that changes no files carries `Constraint`, `Rejected` or `Directive` values (`DECISION_TRAILER_KEYS`), because path queries never show a file-less commit. The message names each trailer with its count, for example `... never show its Constraint (2), Directive (1). ...`. Shared, like `trailer-count-rule.ts`, so `lore commit` and `lore validate` cannot drift.
 - **Dependencies**: `output.ts`, `constants.ts`.
-- **Dependents**: `CommitBuilder`.
+- **Dependents**: `CommitBuilder`, `Validator`.
 
 #### `src/services/squash-merger.ts`
 - **Contains**: `SquashMerger` class.
@@ -276,9 +276,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Key methods**: `merge()`.
 
 #### `src/services/validator.ts`
-- **Contains**: `Validator` class.
-- **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 10 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, and reference existence.
-- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
+- **Contains**: `Validator` class, `ValidatorOptions` interface.
+- **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 11 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, reference existence, and decision trailers on a commit that changes no files (`empty-commit-trailers`).
+- **Files known**: `validate(commits, { filesKnown })` defaults to `{ filesKnown: true }`. Rule 11 runs only when the file list is real and empty. Hook mode passes `{ filesKnown: false }` because the commit does not exist yet, so the hook never raises the rule. A merge commit lists no files and is flagged too, because path queries skip merges.
+- **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.
 
@@ -480,7 +481,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Contains**: `registerValidateCommand()` function.
 - **Single Responsibility**: Validates commits for Lore protocol compliance. Supports revision range, `--from`, `--last`, and `--strict` modes (the deprecated `--since` alias of `--from` was removed in 0.8.0).
 - **Exit codes**: range modes exit 1 on errors, 2 on warnings only, 0 when clean. Hook mode (`--commit-msg-file`) exits 1 on errors and 0 otherwise, so warnings are advisory; `--strict`, or `[validation] strict = true` in hook mode only, upgrades them to blocking errors. The generated hook passes no flag, so `lore commit` (whose `CommitBuilder.validate` upgrades warnings under the same switch) and the hook always agree. An empty `--commit-msg-file ""` is rejected (exit 1) by `parseFilePath` rather than falling back to range mode.
-- **Hook mode parsing**: delegates to `PendingCommitReader.read(file)`, so in the usual flows hook mode reports what range mode reports after the commit (#122).
+- **Hook mode parsing**: delegates to `PendingCommitReader.read(file)`, so in the usual flows hook mode reports what range mode reports after the commit (#122). The exception is `empty-commit-trailers`: the hook cannot know the commit's files and calls `Validator.validate` with `{ filesKnown: false }`; range modes pass `{ filesKnown: true }`.
 - **Dependencies**: `Validator`, `IGitClient`, `PendingCommitReader`, `IOutputFormatter`, `option-parsers.ts`, types.
 
 #### `src/commands/squash.ts`

@@ -51,6 +51,7 @@ function makeCommit(overrides: Partial<RawCommit> = {}): RawCommit {
     subject: overrides.subject ?? 'feat(auth): add login flow',
     body: overrides.body ?? '',
     trailers: overrides.trailers ?? 'Lore-id: a1b2c3d4',
+    filesChanged: overrides.filesChanged ?? ['src/auth.ts'],
   };
 }
 

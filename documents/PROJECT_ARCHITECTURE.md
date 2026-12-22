@@ -280,7 +280,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Single Responsibility**: Wraps the git CLI via `child_process.execFile`. Translates git output formats into `RawCommit` and `BlameLine` objects.
 - **Dependencies**: `IGitClient`, `errors.ts`, Node.js `child_process`.
 - **Dependents**: `main.ts` (instantiation only; all other code depends on `IGitClient`).
-- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`.
+- **Key methods**: `log()`, `blame()`, `commit()`, `hasStagedChanges()`, `getRepoRoot()`, `isInsideRepo()`, `getFilesChanged()`, `countCommitsSince()`, `resolveRef()`, `listHeadFiles()` (`git ls-tree -r --name-only --full-tree HEAD`, without `-z` so paths are quoted the way `filesChanged` quotes them).
 
 #### `src/services/terminal-prompt.ts`
 - **Contains**: `TerminalPrompt` class.

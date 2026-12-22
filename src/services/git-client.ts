@@ -431,6 +431,17 @@ export class GitClient implements IGitClient {
     return stdout.trim();
   }
 
+  async listHeadFiles(): Promise<ReadonlySet<string>> {
+    // --full-tree: repo-relative paths from any subdirectory, like log
+    // --name-only. No -z, so non-ASCII paths are quoted (core.quotePath)
+    // exactly as filesChanged entries are.
+    const stdout = await this.exec(
+      ['ls-tree', '-r', '--name-only', '--full-tree', 'HEAD'],
+      HISTORY_WALK_MAX_BUFFER,
+    );
+    return new Set(stdout.split('\n').filter((line) => line.length > 0));
+  }
+
   /**
    * Parse the standard git log output with our custom format.
    * Records are separated by double null bytes; fields within a record

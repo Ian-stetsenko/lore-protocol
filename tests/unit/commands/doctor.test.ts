@@ -233,7 +233,7 @@ describe('doctor command', () => {
       'Lore-id uniqueness',
       'Reference resolution (skipped)',
     ]);
-    expect(names).toHaveLength(5);
+    expect(names).toHaveLength(6);
     expect(process.exitCode).toBeUndefined();
   });
 
@@ -701,5 +701,208 @@ describe('doctor commit-msg hook check', () => {
     });
 
     await expect(runHookCheck(createHookInstaller('current'), gitClient)).rejects.toThrow('unexpected');
+  });
+});
+
+describe('doctor orphaned atoms check', () => {
+  let originalExitCode: string | number | undefined;
+
+  beforeEach(() => {
+    originalExitCode = process.exitCode;
+  });
+
+  afterEach(() => {
+    process.exitCode = originalExitCode;
+  });
+
+  function makeDecisionAtom(
+    loreId: LoreId,
+    filesChanged: readonly string[],
+    trailers: Partial<Pick<LoreAtom['trailers'], 'Constraint' | 'Rejected' | 'Directive' | 'Tested' | 'Supersedes'>> = {
+      Constraint: ['keep it'],
+    },
+  ): LoreAtom {
+    const base = makeAtom(loreId);
+    return {
+      ...base,
+      intent: `feat: ${loreId}`,
+      trailers: { ...base.trailers, ...trailers },
+      filesChanged,
+    };
+  }
+
+  function createGitClient(listHeadFiles: () => Promise<ReadonlySet<string>>): IGitClient {
+    return {
+      getRepoRoot: vi.fn(async () => '/repo'),
+      listHeadFiles: vi.fn(listHeadFiles),
+    } as unknown as IGitClient;
+  }
+
+  async function runDoctorJson(atoms: readonly LoreAtom[], gitClient: IGitClient) {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const program = new Command();
+      registerDoctorCommand(program, {
+        atomRepository: {
+          findAll: vi.fn(async () => atoms),
+          getLoreIdIndex: vi.fn(async () => new Map(atoms.map((atom) => [atom.loreId, atom]))),
+        } as unknown as AtomRepository,
+        configLoader: createMockConfigLoader(),
+        getFormatter: () => new JsonFormatter(),
+        supersessionResolver: new SupersessionResolver(),
+        hookInstaller: createCurrentHookInstaller(),
+        gitClient,
+      });
+      await program.parseAsync(['node', 'lore', 'doctor']);
+      return JSON.parse(log.mock.calls.map((args) => args.join(' ')).join('\n')) as {
+        checks: Array<{ name: string; status: string; message: string; details: string[] }>;
+        summary: { errors: number; warnings: number; info: number };
+      };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  function orphanCheck(result: Awaited<ReturnType<typeof runDoctorJson>>) {
+    return result.checks.find((check) => check.name.startsWith('Orphaned atoms'));
+  }
+
+  const CLEAN = {
+    name: 'Orphaned atoms',
+    status: 'ok',
+    message: 'No active atoms are orphaned',
+    details: [],
+  };
+
+  it('reports an atom whose only file is gone as info with a detail line', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['src/old.ts'])];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set(['src/new.ts'])));
+
+    expect(orphanCheck(result)).toEqual({
+      name: 'Orphaned atoms',
+      status: 'info',
+      message:
+        '1 active atom(s) with constraints, rejected alternatives or directives only touch files no longer at HEAD',
+      details: ['Atom aaaa1111 (feat: aaaa1111): src/old.ts'],
+    });
+  });
+
+  it('runs after the existing checks, last in order', async () => {
+    const result = await runDoctorJson([], createGitClient(async () => new Set()));
+
+    expect(result.checks.at(-1)?.name).toBe('Orphaned atoms');
+    expect(result.checks.at(-2)?.name).toBe('Commit-msg hook');
+  });
+
+  it('does not flag an atom while one of its files is still at HEAD', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['src/gone.ts', 'src/kept.ts'])];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set(['src/kept.ts'])));
+
+    expect(orphanCheck(result)).toEqual(CLEAN);
+  });
+
+  it('does not flag a superseded atom', async () => {
+    const atoms = [
+      makeDecisionAtom('aaaa1111', ['src/gone.ts']),
+      makeDecisionAtom('bbbb2222', ['src/kept.ts'], { Supersedes: ['aaaa1111'] }),
+    ];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set(['src/kept.ts'])));
+
+    expect(orphanCheck(result)).toEqual(CLEAN);
+  });
+
+  it.each([
+    ['Constraint', { Constraint: ['c'] }],
+    ['Rejected', { Rejected: ['a | b'] }],
+    ['Directive', { Directive: ['d'] }],
+  ] as const)('flags an atom carrying only %s', async (_key, trailers) => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['src/gone.ts'], trailers)];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set()));
+
+    expect(orphanCheck(result)?.status).toBe('info');
+  });
+
+  it('ignores file-less atoms and atoms without decision trailers, without listing the HEAD tree', async () => {
+    const atoms = [
+      makeDecisionAtom('aaaa1111', []),
+      makeDecisionAtom('bbbb2222', ['src/gone.ts'], { Constraint: [], Tested: ['it works'] }),
+    ];
+    const gitClient = createGitClient(async () => new Set());
+
+    const result = await runDoctorJson(atoms, gitClient);
+
+    expect(orphanCheck(result)).toEqual(CLEAN);
+    expect(gitClient.listHeadFiles).not.toHaveBeenCalled();
+  });
+
+  it('reports a skipped warning when the HEAD tree is unavailable, and the other checks still run', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['src/gone.ts'])];
+    const gitClient = createGitClient(async () => {
+      throw new GitError('git ls-tree failed: Not a valid object name HEAD');
+    });
+
+    const result = await runDoctorJson(atoms, gitClient);
+
+    expect(orphanCheck(result)).toEqual({
+      name: 'Orphaned atoms (skipped)',
+      status: 'warning',
+      message: 'orphan check skipped: HEAD tree unavailable',
+      details: [],
+    });
+    expect(result.checks.map((check) => check.name)).toEqual([
+      'Config file',
+      'Lore-id uniqueness',
+      'Reference resolution (supersedes/depends-on)',
+      'Superseded dependencies',
+      'Commit-msg hook',
+      'Orphaned atoms (skipped)',
+    ]);
+    expect(process.exitCode).toBe(originalExitCode);
+  });
+
+  it('propagates errors that are not git failures', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['src/gone.ts'])];
+    const gitClient = createGitClient(async () => {
+      throw new TypeError('unexpected');
+    });
+
+    await expect(runDoctorJson(atoms, gitClient)).rejects.toThrow('unexpected');
+  });
+
+  it('lists at most three files per atom and counts the rest', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'])];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set()));
+
+    expect(orphanCheck(result)?.details).toEqual([
+      'Atom aaaa1111 (feat: aaaa1111): a.ts, b.ts, c.ts (+2 more)',
+    ]);
+  });
+
+  it('lists exactly three files without a suffix', async () => {
+    const atoms = [makeDecisionAtom('aaaa1111', ['a.ts', 'b.ts', 'c.ts'])];
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set()));
+
+    expect(orphanCheck(result)?.details).toEqual(['Atom aaaa1111 (feat: aaaa1111): a.ts, b.ts, c.ts']);
+  });
+
+  it('counts the finding in summary.info and keeps exit code 0', async () => {
+    const atoms = [
+      makeDecisionAtom('aaaa1111', ['src/gone.ts']),
+      makeDecisionAtom('bbbb2222', ['src/also-gone.ts']),
+    ];
+    const clean = await runDoctorJson([], createGitClient(async () => new Set()));
+
+    const result = await runDoctorJson(atoms, createGitClient(async () => new Set()));
+
+    expect(orphanCheck(result)?.message).toMatch(/^2 active atom\(s\) /);
+    expect(result.summary.info).toBe(clean.summary.info + 1);
+    expect(result.summary.errors).toBe(0);
+    expect(process.exitCode).toBe(originalExitCode);
   });
 });

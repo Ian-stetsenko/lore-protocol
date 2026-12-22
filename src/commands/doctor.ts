@@ -7,8 +7,13 @@ import type { HookStatus, IHookInstaller } from '../interfaces/hook-installer.js
 import type { IOutputFormatter } from '../interfaces/output-formatter.js';
 import type { FormattableDoctorResult, DoctorCheck } from '../types/output.js';
 import type { LoreAtom, LoreId, SupersessionStatus } from '../types/domain.js';
-import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
+import {
+  DECISION_TRAILER_KEYS,
+  LORE_ID_PATTERN,
+  REFERENCE_TRAILER_KEYS,
+} from '../util/constants.js';
 import { GitError } from '../util/errors.js';
+import { hasAnyTrailer } from '../util/trailer-presence.js';
 
 /** Atom scan limit for health checks, bounding runtime on large repos. */
 const DOCTOR_SCAN_LIMIT = 10_000;
@@ -21,6 +26,7 @@ const DOCTOR_SCAN_LIMIT = 10_000;
  * 3. All references resolve
  * 4. No superseded dependencies
  * 5. commit-msg hook matches what `lore hooks install` would write
+ * 6. No active decision atom only touches files gone from HEAD
  */
 export function registerDoctorCommand(
   program: Command,
@@ -87,6 +93,9 @@ export function registerDoctorCommand(
 
       // Check 5: commit-msg hook is current
       checks.push(await checkCommitMsgHook(hookInstaller, gitClient));
+
+      // Check 6: Active decision atoms whose files are all gone from HEAD
+      checks.push(await checkOrphanedAtoms(allAtoms, supersessionResolver, gitClient));
 
       // Compute summary
       let errors = 0;
@@ -180,6 +189,77 @@ async function checkCommitMsgHook(
   }
   const hookStatus = await hookInstaller.inspect(repoRoot);
   return { name: HOOK_CHECK_NAME, ...HOOK_STATUS_CHECKS[hookStatus], details: [] };
+}
+
+const ORPHAN_CHECK_NAME = 'Orphaned atoms';
+
+/** Files listed per orphaned atom before the rest collapse into "(+N more)". */
+const ORPHAN_DETAIL_FILE_LIMIT = 3;
+
+/**
+ * Flag active atoms carrying decisions (Constraint, Rejected, Directive)
+ * whose changed files are all absent from HEAD: path queries on current
+ * files never surface them. A renamed-away file counts as gone. Info only,
+ * so the exit code is unaffected.
+ */
+async function checkOrphanedAtoms(
+  atoms: readonly LoreAtom[],
+  supersessionResolver: SupersessionResolver,
+  gitClient: IGitClient,
+): Promise<DoctorCheck> {
+  const supersessionMap = supersessionResolver.resolve(atoms);
+  const candidates = supersessionResolver
+    .filterActive(atoms, supersessionMap)
+    .filter(
+      (atom) => atom.filesChanged.length > 0 && hasAnyTrailer(atom, DECISION_TRAILER_KEYS),
+    );
+
+  const cleanCheck: DoctorCheck = {
+    name: ORPHAN_CHECK_NAME,
+    status: 'ok',
+    message: 'No active atoms are orphaned',
+    details: [],
+  };
+  // Decision-free corpora never pay the HEAD tree listing.
+  if (candidates.length === 0) {
+    return cleanCheck;
+  }
+
+  let headFiles: ReadonlySet<string>;
+  try {
+    headFiles = await gitClient.listHeadFiles();
+  } catch (error) {
+    if (!(error instanceof GitError)) {
+      throw error;
+    }
+    return {
+      name: `${ORPHAN_CHECK_NAME} (skipped)`,
+      status: 'warning',
+      message: 'orphan check skipped: HEAD tree unavailable',
+      details: [],
+    };
+  }
+
+  const orphaned = candidates.filter((atom) =>
+    atom.filesChanged.every((file) => !headFiles.has(file)),
+  );
+  if (orphaned.length === 0) {
+    return cleanCheck;
+  }
+
+  return {
+    name: ORPHAN_CHECK_NAME,
+    status: 'info',
+    message: `${orphaned.length} active atom(s) with constraints, rejected alternatives or directives only touch files no longer at HEAD`,
+    details: orphaned.map(formatOrphanDetail),
+  };
+}
+
+function formatOrphanDetail(atom: LoreAtom): string {
+  const shown = atom.filesChanged.slice(0, ORPHAN_DETAIL_FILE_LIMIT).join(', ');
+  const hiddenCount = atom.filesChanged.length - ORPHAN_DETAIL_FILE_LIMIT;
+  const suffix = hiddenCount > 0 ? ` (+${hiddenCount} more)` : '';
+  return `Atom ${atom.loreId} (${atom.intent}): ${shown}${suffix}`;
 }
 
 function checkLoreIdUniqueness(

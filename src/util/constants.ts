@@ -48,6 +48,8 @@ export const ENUM_ALLOWED_VALUES: Readonly<Record<EnumTrailerKey, readonly strin
   Reversibility: REVERSIBILITY_VALUES,
 };
 
+export const DECISION_TRAILER_KEYS = ['Constraint', 'Rejected', 'Directive'] as const;
+
 export const LORE_ID_PATTERN = /^[0-9a-f]{8}$/;
 export const LORE_ID_LENGTH = 8;
 

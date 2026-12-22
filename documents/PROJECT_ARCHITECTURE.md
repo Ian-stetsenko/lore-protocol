@@ -444,9 +444,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/doctor.ts`
 - **Contains**: `registerDoctorCommand()` function plus health-check helpers.
-- **Single Responsibility**: Runs five health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, and the commit-msg hook. `--all` widens the Lore-id uniqueness check to every ref.
+- **Single Responsibility**: Runs six health checks: config validity, Lore-id uniqueness, reference resolution, superseded dependencies, the commit-msg hook, and orphaned atoms. `--all` widens the Lore-id uniqueness check to every ref.
 - **Commit-msg hook check**: `IHookInstaller.inspect(repoRoot)` compares the installed hook with the script the current config generates. `current` is ok; `stale` (a Lore hook from an older CLI or an older `[hooks]` config) is a warning, ``commit-msg hook is out of date; run `lore hooks install` ``; `absent` and `foreign` (a hook Lore does not manage) are info. Outside a git repository the check is info and skipped.
-- **Dependencies**: `AtomRepository`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`.
+- **Orphaned atoms check**: over the scanned atoms, the active ones (per `SupersessionResolver`) that change files and carry a `DECISION_TRAILER_KEYS` trailer (Constraint, Rejected, Directive) are candidates. A candidate whose every changed file is absent from `IGitClient.listHeadFiles()` is reported as info, one detail line per atom listing up to three files then `(+N more)`. A renamed-away file counts as gone. With no candidates the HEAD tree is never listed; a `GitError` from the listing gives one `Orphaned atoms (skipped)` warning. The exit code is unaffected.
+- **Dependencies**: `AtomRepository`, `SupersessionResolver`, `IConfigLoader`, `IHookInstaller`, `IGitClient`, `IOutputFormatter`, `constants.ts`, `errors.ts`, `trailer-presence.ts`.
 
 ### Entry Point
 

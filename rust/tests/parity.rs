@@ -438,6 +438,142 @@ fn hook_messages(repo: &Repo) {
     );
 }
 
+/// Supersession across files (#109): the superseding atoms never touch the
+/// files they retire, and a dependency is retired from a third file.
+fn cross_file_supersession(repo: &Repo) {
+    repo.commit_at("README.md", "chore: initial commit", DATE_OLD);
+    repo.commit_at(
+        "src/app.js",
+        &atom_message(
+            "feat: initial monolithic app",
+            &[
+                "Lore-id: aaaa1111",
+                "Constraint: index.html must remain strictly monolithic",
+                "Confidence: high",
+            ],
+        ),
+        DATE_OLD,
+    );
+    repo.commit(
+        "src/core.js",
+        &atom_message(
+            "feat: core v1 foundation",
+            &[
+                "Lore-id: bbbb2222",
+                "Constraint: core uses v1 wire format",
+                "Rejected: v0 format | unversioned",
+            ],
+        ),
+    );
+    repo.commit(
+        "src/app.js",
+        &atom_message(
+            "feat: app feature relying on core v1",
+            &[
+                "Lore-id: cccc3333",
+                "Directive: keep handlers pure",
+                "Depends-on: bbbb2222",
+                "Tested: unit",
+            ],
+        ),
+    );
+    repo.commit(
+        "tools/build.js",
+        &atom_message(
+            "refactor: split build into external assets",
+            &["Lore-id: dddd4444", "Supersedes: aaaa1111"],
+        ),
+    );
+    repo.commit(
+        "src/other.js",
+        &atom_message(
+            "refactor: hash external asset names",
+            &["Lore-id: eeee5555", "Supersedes: dddd4444"],
+        ),
+    );
+    repo.commit(
+        "src/core-v2.js",
+        &atom_message(
+            "feat: core v2 replaces v1",
+            &["Lore-id: ffff6666", "Supersedes:\n  bbbb2222"],
+        ),
+    );
+    repo.commit(
+        "src/app.js",
+        &atom_message(
+            "chore: no selected trailer",
+            &["Lore-id: 99990000", "Confidence: low", "Related: cccc3333"],
+        ),
+    );
+}
+
+/// `[validation] strict = true` with hook-mode message files and a staged
+/// change: the hook and `lore commit` share the switch (#112).
+fn strict_config(repo: &Repo) {
+    hook_messages(repo);
+    repo.write(".lore/config.toml", "[validation]\nstrict = true\n");
+    repo.write("src/new.ts", "new\n");
+    repo.git(&["add", "src/new.ts"]);
+}
+
+/// The commit-msg hook `lore hooks install` writes for the default config.
+fn current_hook_script() -> String {
+    use lore::interfaces::hook_installer::HookScriptGenerator;
+    lore::services::hook_script_generator::BashHookScriptGenerator::new()
+        .generate_commit_msg_hook(&lore::types::config::HooksConfig::default())
+}
+
+fn with_current_hook(repo: &Repo) {
+    linear_seeded(repo);
+    repo.write(".git/hooks/commit-msg", &current_hook_script());
+}
+
+/// A Lore hook from an older CLI: it still passes `--strict`.
+fn with_stale_hook(repo: &Repo) {
+    linear_seeded(repo);
+    let script = current_hook_script().replace(
+        "--commit-msg-file \"$COMMIT_MSG_FILE\"\n",
+        "--commit-msg-file \"$COMMIT_MSG_FILE\" --strict\n",
+    );
+    repo.write(".git/hooks/commit-msg", &script);
+}
+
+fn with_foreign_hook(repo: &Repo) {
+    linear_seeded(repo);
+    repo.write(".git/hooks/commit-msg", "#!/bin/sh\nexit 0\n");
+}
+
+/// A pre-0.9 config that still sets the removed `[hooks] enforce`.
+fn with_legacy_enforce_config(repo: &Repo) {
+    linear_seeded(repo);
+    repo.write(
+        ".lore/config.toml",
+        "[hooks]\nenforce = false\nallow_fixup = false\n",
+    );
+}
+
+/// Message files around the 50-line budget (#113), committed verbatim so
+/// range mode sees the same message.
+fn message_lengths(repo: &Repo) {
+    repo.commit("README.md", "chore: initial commit");
+    let message = |body_lines: usize| {
+        let mut parts = vec!["feat: count lines".to_owned(), String::new()];
+        parts.extend((1..=body_lines).map(|i| format!("Body line {i}")));
+        parts.push(String::new());
+        parts.push("Lore-id: abcd1234".to_owned());
+        parts.extend((1..14).map(|i| format!("Constraint: c{i}")));
+        format!("{}\n", parts.join("\n"))
+    };
+    for (name, body_lines) in [("msg-50", 33), ("msg-51", 34)] {
+        let text = message(body_lines);
+        repo.write(&format!("{name}.txt"), &text);
+        repo.write(&format!("{name}-crlf.txt"), &text.replace('\n', "\r\n"));
+    }
+    repo.write("long.md", "long\n");
+    repo.git(&["add", "long.md"]);
+    repo.git(&["commit", "-q", "--cleanup=verbatim", "-F", "msg-51.txt"]);
+}
+
 // ---- running ---------------------------------------------------------------
 
 struct Run {
@@ -810,11 +946,27 @@ fn read_only_cases(path: &str, line: &str, root_id: &str) -> Vec<Case> {
     ])
 }
 
+/// Path queries that fail on an unborn HEAD crash TS with an unhandled
+/// rejection (exit 1 and a Node stack trace), because their superseding-atom
+/// walk fails too and is never awaited. Rust reports the git error (exit 2);
+/// see "Failing path queries" in `rust/README.md`.
+const PATH_QUERY_COMMANDS: [&str; 6] = [
+    "context",
+    "constraints",
+    "rejected",
+    "directives",
+    "tested",
+    "coverage",
+];
+
 #[test]
 fn parity_on_an_unborn_repository() {
     assert_parity(
         unborn,
-        read_only_cases("README.md", "README.md:1", "aaaa1111"),
+        read_only_cases("README.md", "README.md:1", "aaaa1111")
+            .into_iter()
+            .filter(|c| !PATH_QUERY_COMMANDS.contains(&c.args[0].as_str()))
+            .collect(),
     );
 }
 
@@ -1323,6 +1475,150 @@ fn parity_for_non_ascii_digits() {
             case(&["log", "--since", "\u{663}\u{663}"]),
             case(&["stale", "--older-than", "\u{663}d"]),
             case(&["context", "src/auth.ts:\u{663}"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_compact_output() {
+    assert_parity(
+        linear_seeded,
+        both_formats(vec![
+            case(&["context", "src", "--compact"]),
+            case(&["constraints", "src", "--compact", "--all"]),
+            case(&["tested", "src", "--compact"]),
+            case(&["context", "--scope", "auth", "--compact"]),
+            case(&["search", "--compact"]),
+            case(&["search", "--text", "session", "--compact"]),
+            case(&["log", "--compact"]),
+            case(&["log", "src/auth.ts", "--compact", "--limit", "1"]),
+            case(&["why", "src/auth.ts:1-2", "--compact"]),
+            case(&["context", "nothing-here", "--compact"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_context_only() {
+    assert_parity(
+        linear_seeded,
+        both_formats(vec![
+            case(&["context", "src", "--only", "constraint,rejected,directive"]),
+            case(&[
+                "context",
+                "src",
+                "--only",
+                "constraint,rejected,directive",
+                "--compact",
+            ]),
+            case(&["context", "src", "--only", "Not_Tested"]),
+            case(&["context", "src", "--only", "related,depends-on", "--all"]),
+            case(&["context", "src", "--only", "confidence", "--limit", "1"]),
+            case(&["context", "src", "--only", " scope-risk , SCOPE_RISK "]),
+            // Rejected keys render through the formatter, exit 1.
+            case(&["context", "src", "--only", "constraint,lore-id"]),
+            case(&["context", "src", "--only", "bogus"]),
+            case(&["context", "src", "--only", ""]),
+            case(&["context", "src", "--only", "constraint,"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_trace_only() {
+    assert_parity(
+        supersession_shapes,
+        both_formats(vec![
+            case(&["trace", "11111111", "--only", "depends-on"]),
+            case(&["trace", "11111111", "--only", "supersedes"]),
+            case(&["trace", "44444444", "--only", "supersedes"]),
+            case(&["trace", "44444444", "--only", "Related,SUPERSEDES"]),
+            case(&["trace", "88888888", "--only", "depends_on,supersedes"]),
+            case(&["trace", "88888888", "--only", "related"]),
+            case(&["trace", "44444444", "--only", "constraint"]),
+            case(&["trace", "44444444", "--only", "supersedes,bogus"]),
+            case(&["trace", "44444444", "--only", ""]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_cross_file_supersession_and_narrow_verbs() {
+    assert_parity(
+        cross_file_supersession,
+        both_formats(vec![
+            case(&["context", "src/app.js"]),
+            case(&["context", "src/app.js", "--all"]),
+            case(&["constraints", "src/app.js"]),
+            case(&["constraints", "src/app.js", "--all"]),
+            case(&["rejected", "src"]),
+            case(&["directives", "src/app.js"]),
+            case(&["tested", "src"]),
+            case(&["context", "src", "--only", "constraint", "--all"]),
+            case(&["search", "--text", "monolithic"]),
+            case(&["search", "--text", "monolithic", "--all"]),
+            case(&["search", "--since", "2025-01-01", "--all"]),
+            case(&["search", "--max-commits", "2", "--all"]),
+            case(&["log", "src/app.js"]),
+            case(&["log", "--max-commits", "3"]),
+            case(&["log", "--since", "2025-01-01"]),
+            case(&["why", "src/app.js:1"]),
+            case(&["stale", "src/app.js"]),
+            case(&["stale", "src/app.js", "--low-confidence"]),
+            case(&["stale"]),
+            case(&["stale", "--drift", "0"]),
+            case(&["trace", "cccc3333"]),
+            case(&["doctor"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_validation_strict_in_hook_mode_and_commit() {
+    let mut cases = both_formats(vec![
+        case(&["validate", "--commit-msg-file", "msg-clean.txt"]),
+        case(&["validate", "--commit-msg-file", "msg-warn.txt"]),
+        case(&["validate", "--commit-msg-file", "msg-error.txt"]),
+        // Range mode does not read the switch: warnings still exit 2.
+        case(&["validate", "--last", "3"]),
+    ]);
+    cases.extend(
+        both_formats(vec![
+            case(&["commit", "--intent", "x".repeat(80).as_str()]),
+            case(&["commit", "--intent", "feat: ok", "--related", "ffff9999"]),
+        ])
+        .into_iter()
+        .map(|c| c.compare(Compare::GeneratedIds)),
+    );
+    assert_parity(strict_config, cases);
+}
+
+#[test]
+fn parity_for_message_length_counting() {
+    assert_parity(
+        message_lengths,
+        both_formats(vec![
+            case(&["validate", "--commit-msg-file", "msg-50.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-50-crlf.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-51.txt"]),
+            case(&["validate", "--commit-msg-file", "msg-51-crlf.txt"]),
+            case(&["validate", "--last", "1"]),
+        ]),
+    );
+}
+
+#[test]
+fn parity_for_the_doctor_hook_check() {
+    let cases = || both_formats(vec![case(&["doctor"])]);
+    assert_parity(with_current_hook, cases());
+    assert_parity(with_stale_hook, cases());
+    assert_parity(with_foreign_hook, cases());
+    assert_parity(
+        with_legacy_enforce_config,
+        both_formats(vec![
+            case(&["doctor"]),
+            case(&["hooks", "install"]),
+            case(&["init"]),
         ]),
     );
 }

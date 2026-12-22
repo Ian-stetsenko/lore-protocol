@@ -5,8 +5,14 @@ export interface RawCommit {
   readonly subject: string;
   readonly body: string;
   readonly trailers: string;
-  /** Files changed in this commit, collected in bulk by GitClient.log. */
+  /** Files changed in this commit, collected in bulk by GitClient.log. A merge commit lists none. */
   readonly filesChanged: readonly string[];
+  /**
+   * True when the commit has more than one parent. GitClient.log always sets
+   * it; a source that cannot know (a pending commit in the commit-msg hook)
+   * leaves it out.
+   */
+  readonly isMerge?: boolean;
 }
 
 export interface BlameLine {

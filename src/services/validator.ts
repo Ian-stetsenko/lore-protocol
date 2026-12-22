@@ -138,8 +138,10 @@ export class Validator {
     }
 
     // Rule 11: Decision trailers on a commit that changes no files (shared with CommitBuilder).
-    // A merge commit lists no files either; path queries skip merges too, so it is flagged.
-    if (trailers && options.filesKnown && commit.filesChanged.length === 0) {
+    // Merge commits are skipped: git lists no files for them, yet a merge that
+    // resolved a conflict does show up in path queries. A clean merge does not,
+    // but telling the two apart needs a diff per merge; err toward no warning.
+    if (trailers && options.filesKnown && !commit.isMerge && commit.filesChanged.length === 0) {
       const parsedTrailers = trailers;
       issues.push(...findEmptyCommitTrailerIssues((key) => parsedTrailers[key].length));
     }

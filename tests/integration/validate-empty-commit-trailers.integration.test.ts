@@ -17,7 +17,8 @@ import { DEFAULT_CONFIG } from '../../src/types/config.js';
 /**
  * Real-git integration for validator Rule 11 (`empty-commit-trailers`):
  * range mode flags Constraint / Rejected / Directive on a commit that changes
- * no files (exit 2, or 1 with --strict), including a merge commit; a
+ * no files (exit 2, or 1 with --strict) but never a merge commit (clean or
+ * conflict-resolving); a
  * Supersedes-only empty commit is clean; hook mode never raises the rule.
  */
 
@@ -152,7 +153,9 @@ describe('lore validate empty-commit-trailers (real git integration)', () => {
     expect(ruleIssues(output)).toEqual([]);
   });
 
-  it('flags a merge commit that carries a decision trailer (path queries skip merges)', async () => {
+  it('does not flag a clean merge that carries a decision trailer', async () => {
+    // A clean merge is invisible to path queries too, but telling it apart
+    // from a conflict-resolving merge needs a diff per merge: err toward no warning.
     git(['checkout', '-q', '-b', 'side']);
     writeFileSync(join(root, 'side.js'), 'side\n');
     git(['add', 'side.js']);
@@ -160,9 +163,28 @@ describe('lore validate empty-commit-trailers (real git integration)', () => {
     git(['checkout', '-q', 'main']);
     git(['merge', '-q', '--no-ff', 'side', '-m', 'merge: side\n\nLore-id: eeee5555\nConstraint: must stay synchronous']);
 
-    const { output, exitCode } = await runValidate(['--last', '1']);
+    const { output, exitCode } = await runValidate(['--last', '1', '--strict']);
 
-    expect(ruleIssues(output)).toEqual([{ severity: 'warning', rule: RULE, message: CONSTRAINT_MESSAGE }]);
-    expect(exitCode).toBe(2);
+    expect(ruleIssues(output)).toEqual([]);
+    expect(exitCode).toBeUndefined();
+  });
+
+  it('does not flag a conflict-resolving merge (path queries do show it)', async () => {
+    git(['checkout', '-q', '-b', 'conflict']);
+    writeFileSync(join(root, 'app.js'), 'from conflict branch\n');
+    git(['commit', '-q', '-am', 'feat: conflict side']);
+    git(['checkout', '-q', 'main']);
+    writeFileSync(join(root, 'app.js'), 'from main\n');
+    git(['commit', '-q', '-am', 'feat: main side']);
+    expect(() => git(['merge', '-q', 'conflict'])).toThrow();
+    writeFileSync(join(root, 'app.js'), 'resolved\n');
+    git(['add', 'app.js']);
+    git(['commit', '-q', '-m', 'merge: conflict\n\nLore-id: ffff6666\nConstraint: resolved by hand']);
+    expect(git(['rev-list', '--parents', '-n', '1', 'HEAD']).trim().split(' ')).toHaveLength(3);
+
+    const { output, exitCode } = await runValidate(['--last', '1', '--strict']);
+
+    expect(ruleIssues(output)).toEqual([]);
+    expect(exitCode).toBeUndefined();
   });
 });

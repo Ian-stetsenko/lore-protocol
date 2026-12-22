@@ -52,6 +52,7 @@ function makeCommit(overrides: Partial<RawCommit> = {}): RawCommit {
     body: overrides.body ?? '',
     trailers: overrides.trailers ?? 'Lore-id: a1b2c3d4',
     filesChanged: overrides.filesChanged ?? ['src/auth.ts'],
+    isMerge: overrides.isMerge ?? false,
   };
 }
 
@@ -652,6 +653,12 @@ describe('Validator', () => {
 
     it('never warns when the file list is not known (hook mode)', async () => {
       const results = await validator.validate([makeCommit({ filesChanged: [] })], { filesKnown: false });
+
+      expect(emptyCommitIssues(results)).toEqual([]);
+    });
+
+    it('never warns on a merge commit, whose file list is always empty', async () => {
+      const results = await validator.validate([makeCommit({ filesChanged: [], isMerge: true })]);
 
       expect(emptyCommitIssues(results)).toEqual([]);
     });

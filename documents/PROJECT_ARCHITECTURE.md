@@ -125,7 +125,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 ### Interfaces Layer
 
 #### `src/interfaces/git-client.ts`
-- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `HeadObjectType` (`'blob' | 'tree' | 'commit'`), `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets).
+- **Contains**: `RawCommit` interface, `BlameLine` interface, `CommitResult` interface, `IGitClient` interface, `HeadObjectType` (`'blob' | 'tree' | 'commit'`), `GIT_FOLLOW_ARG` (the `--follow` log arg that only `GitClient` interprets). `RawCommit.isMerge` (more than one parent) is set by `GitClient.log` from `%P` (or the `Merge:` header line under `-L`) and left out by the hook-mode `PendingCommitMessageParser`, which cannot know it.
 - **Single Responsibility**: Defines the contract for all git operations the application needs.
 - **Dependencies**: None.
 - **Dependents**: `GitClient` (implements), `AtomRepository`, `StalenessDetector`, `commit.ts`, `validate.ts`, `why.ts`, `doctor.ts`.
@@ -278,7 +278,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/services/validator.ts`
 - **Contains**: `Validator` class, `ValidatorOptions` interface.
 - **Single Responsibility**: Validates existing git commits for Lore protocol compliance. Checks 11 rules: trailer format, Lore-id presence/format, enum values, intent length, required trailers, message length, reference formats, trailer counts, reference existence, and decision trailers on a commit that changes no files (`empty-commit-trailers`).
-- **Files known**: `validate(commits, { filesKnown })` defaults to `{ filesKnown: true }`. Rule 11 runs only when the file list is real and empty. Hook mode passes `{ filesKnown: false }` because the commit does not exist yet, so the hook never raises the rule. A merge commit lists no files and is flagged too, because path queries skip merges.
+- **Files known**: `validate(commits, { filesKnown })` defaults to `{ filesKnown: true }`. Rule 11 runs only when the file list is real and empty and the commit is not a merge (`RawCommit.isMerge`). Hook mode passes `{ filesKnown: false }` because the commit does not exist yet, so the hook never raises the rule. Merge commits are skipped: git lists no files for them, yet a conflict-resolving merge does show up in path queries; a clean merge does not, but telling the two apart needs a diff per merge, so the rule errs toward no warning.
 - **Dependencies**: `TrailerParser`, `AtomRepository`, `LoreConfig`, `IGitClient`, `trailer-count-rule.ts`, `empty-commit-rule.ts`, `domain.ts`, `output.ts`, `constants.ts`.
 - **Dependents**: `validate.ts`, `main.ts`.
 - **Key methods**: `validate()`.

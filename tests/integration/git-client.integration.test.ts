@@ -264,6 +264,36 @@ describe('GitClient.commit hash', () => {
   });
 });
 
+describe('GitClient.log isMerge', () => {
+  it('marks merge commits and only them', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'lore-git-client-merge-'));
+    try {
+      const run = (...args: string[]): string => git(repo, ...args);
+      run('init', '-q', '-b', 'main');
+      writeFileSync(join(repo, 'a.txt'), 'a\n');
+      run('add', '-A');
+      run('commit', '-q', '-m', 'chore: a');
+      run('checkout', '-q', '-b', 'side');
+      writeFileSync(join(repo, 'b.txt'), 'b\n');
+      run('add', '-A');
+      run('commit', '-q', '-m', 'chore: b');
+      run('checkout', '-q', 'main');
+      run('merge', '-q', '--no-ff', 'side', '-m', 'merge: side');
+
+      const commits = await new GitClient(repo).log(['-3']);
+
+      // Commits share a timestamp, so compare by subject rather than order.
+      expect(Object.fromEntries(commits.map((c) => [c.subject, c.isMerge]))).toEqual({
+        'merge: side': true,
+        'chore: b': false,
+        'chore: a': false,
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('GitClient.getFilesChanged', () => {
   it('lists the files a root commit adds', async () => {
     // The harness's .empty-gitconfig is committed with it, so assert containment.

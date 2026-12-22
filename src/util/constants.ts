@@ -53,6 +53,9 @@ export const LORE_ID_LENGTH = 8;
 
 export const REFERENCE_TRAILER_KEYS = ['Supersedes', 'Depends-on', 'Related'] as const;
 
+/** A trailer that references other atoms by Lore-id (a trace relationship). */
+export type ReferenceTrailerKey = (typeof REFERENCE_TRAILER_KEYS)[number];
+
 /** Above this many values for one array trailer, `trailer-count` warns (validate and commit). */
 export const MAX_TRAILER_VALUES = 5;
 

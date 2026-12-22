@@ -119,7 +119,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 #### `src/types/output.ts`
 - **Contains**: `OutputDetail` (`'full' | 'compact'`), `FormattableQueryResult` (carries `detail`), `FormattableValidationResult`, `FormattableStalenessResult`, `FormattableTraceResult`, `FormattableDoctorResult`, plus supporting types (`CommitValidationResult`, `ValidationIssue`, `StaleReason`, `StaleAtomReport`, `TraceEdge`, `DoctorCheck`).
 - **Single Responsibility**: Defines the "view model" types that bridge services and formatters. Each formattable type bundles the data a formatter needs.
-- **Dependencies**: `domain.ts`, `query.ts`.
+- **Dependencies**: `domain.ts`, `query.ts`, `constants.ts` (type imports only: `StaleSignal`, `ReferenceTrailerKey`).
 - **Dependents**: `IOutputFormatter`, `TextFormatter`, `JsonFormatter`, `Validator`, `StalenessDetector`, commands.
 
 ### Interfaces Layer
@@ -175,10 +175,10 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 - **Dependents**: `AtomRepository` (date bounds).
 
 #### `src/util/constants.ts`
-- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS`, `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
+- **Contains**: All protocol constants: `LORE_TRAILER_KEYS`, `SELECTABLE_TRAILER_KEYS` (every key but `Lore-id`, for `context --only`), `ARRAY_TRAILER_KEYS`, `ENUM_TRAILER_KEYS`, valid enum value arrays, `LORE_ID_PATTERN` regex, `REFERENCE_TRAILER_KEYS` (and its `ReferenceTrailerKey` type, which `TraceEdge.relationship` uses), `MAX_TRAILER_VALUES` (the `trailer-count` threshold used by `trailer-count-rule.ts`), default limits/thresholds, config file names, exit codes.
 - **Single Responsibility**: Central registry of all protocol-level constants. Changing a trailer name or adding a new one starts here.
 - **Dependencies**: `domain.ts` (type imports only).
-- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
+- **Dependents**: `TrailerParser`, `PathResolver`, `AtomRepository`, `SupersessionResolver`, `CommitBuilder`, `StalenessDetector`, `Validator`, `trailer-count-rule.ts`, `trailer-presence.ts`, `output.ts` (types), `init.ts`, `context.ts`, `search.ts`, `trace.ts`, `doctor.ts`, `why.ts`.
 
 #### `src/util/trailer-presence.ts`
 - **Contains**: `hasTrailer(trailers, key)` and `hasAnyTrailer(atom, keys)` pure functions.
@@ -421,7 +421,7 @@ No command or service instantiates its own dependencies. All wiring is centraliz
 
 #### `src/commands/trace.ts`
 - **Contains**: `registerTraceCommand()` function.
-- **Single Responsibility**: BFS traversal of the decision chain starting from a Lore-id, following `Supersedes`, `Depends-on`, and `Related` references.
+- **Single Responsibility**: BFS traversal of the decision chain starting from a Lore-id, following `Supersedes`, `Depends-on`, and `Related` references. `--only <relationships>` (`trailerKeyListParser(REFERENCE_TRAILER_KEYS)`) restricts both the listed edges and the traversal to the named relationships; the default is all three.
 - **Depth rule**: The root is depth 0 and an edge's depth is its source depth + 1. `--max-depth N` (default 10, parsed by `parseNonNegativeInt`) lists exactly the edges whose source depth is less than N, so N=0 shows the root alone. The bound is checked when an atom is dequeued; each atom is expanded once, and edges back to an already-visited atom (cycles) are still listed.
 - **Dependencies**: `AtomRepository`, `IOutputFormatter`, `option-parsers.ts`, `errors.ts`, `constants.ts`.
 

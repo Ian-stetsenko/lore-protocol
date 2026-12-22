@@ -4,8 +4,13 @@ import type { IOutputFormatter } from '../interfaces/output-formatter.js';
 import type { LoreAtom, LoreId } from '../types/domain.js';
 import type { FormattableTraceResult, TraceEdge } from '../types/output.js';
 import { LoreError } from '../util/errors.js';
-import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS } from '../util/constants.js';
-import { parseNonNegativeInt } from './helpers/option-parsers.js';
+import { LORE_ID_PATTERN, REFERENCE_TRAILER_KEYS, type ReferenceTrailerKey } from '../util/constants.js';
+import { parseNonNegativeInt, trailerKeyListParser } from './helpers/option-parsers.js';
+
+interface TraceCommandOptions {
+  readonly maxDepth: number;
+  readonly only?: readonly ReferenceTrailerKey[];
+}
 
 /**
  * Register the `lore trace <lore-id>` command.
@@ -15,6 +20,9 @@ import { parseNonNegativeInt } from './helpers/option-parsers.js';
  * Depth: the root is depth 0 and an edge's depth is its source depth + 1.
  * `--max-depth N` lists exactly the edges whose source depth is < N, so
  * N=0 shows the root alone.
+ *
+ * `--only` restricts both the listed edges and the traversal to the named
+ * relationships (default: all three).
  */
 export function registerTraceCommand(
   program: Command,
@@ -27,7 +35,12 @@ export function registerTraceCommand(
     .command('trace <lore-id>')
     .description('Follow decision chain from a starting atom')
     .option('--max-depth <n>', 'Maximum number of edge levels to follow', parseNonNegativeInt, 10)
-    .action(async (loreId: string, options: { maxDepth: number }) => {
+    .option(
+      '--only <relationships>',
+      'Follow only these relationships, comma-separated: supersedes, depends-on, related',
+      trailerKeyListParser(REFERENCE_TRAILER_KEYS),
+    )
+    .action(async (loreId: string, options: TraceCommandOptions) => {
       const { atomRepository, getFormatter } = deps;
 
       if (!LORE_ID_PATTERN.test(loreId)) {
@@ -55,6 +68,10 @@ export function registerTraceCommand(
       ];
 
       const maxDepth = options.maxDepth;
+      const selectedRelationships = options.only ?? REFERENCE_TRAILER_KEYS;
+      const followedKeys = REFERENCE_TRAILER_KEYS.filter((key) =>
+        selectedRelationships.includes(key),
+      );
 
       // Edges resolve against one shared index (one git log --all pass)
       // instead of one full-history grep per edge, which is minutes on
@@ -68,8 +85,7 @@ export function registerTraceCommand(
         }
         const currentAtom = entry.atom;
 
-        for (const key of REFERENCE_TRAILER_KEYS) {
-          const relationship = key as TraceEdge['relationship'];
+        for (const key of followedKeys) {
           const refIds = currentAtom.trailers[key] as readonly LoreId[];
 
           for (const refId of refIds) {
@@ -84,7 +100,7 @@ export function registerTraceCommand(
             edges.push({
               from: currentAtom.loreId,
               to: refId,
-              relationship,
+              relationship: key,
               targetAtom,
             });
 

@@ -303,7 +303,7 @@ fn json_output_preserves_key_order() {
     assert_eq!(keys(&error), ["lore_version", "error", "code", "messages"]);
     assert_eq!(
         keys(&error["messages"][0]),
-        ["severity", "field", "message"]
+        ["severity", "rule", "field", "message"]
     );
 
     repo.write("src/c.ts", "c\n");

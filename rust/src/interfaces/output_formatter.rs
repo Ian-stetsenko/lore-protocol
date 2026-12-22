@@ -2,12 +2,15 @@
 
 use crate::types::output::{
     FormattableDoctorResult, FormattableQueryResult, FormattableStalenessResult,
-    FormattableTraceResult, FormattableValidationResult, Severity,
+    FormattableTraceResult, FormattableValidationResult, Severity, ValidationIssue,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorMessage {
     pub severity: Severity,
+    /// Validation rule id (e.g. `intent-length`) when the message comes
+    /// from a validation issue.
+    pub rule: Option<String>,
     pub field: Option<String>,
     pub message: String,
 }
@@ -16,6 +19,7 @@ impl ErrorMessage {
     pub fn error(message: impl Into<String>) -> Self {
         ErrorMessage {
             severity: Severity::Error,
+            rule: None,
             field: None,
             message: message.into(),
         }
@@ -24,8 +28,22 @@ impl ErrorMessage {
     pub fn warning(message: impl Into<String>) -> Self {
         ErrorMessage {
             severity: Severity::Warning,
+            rule: None,
             field: None,
             message: message.into(),
+        }
+    }
+}
+
+/// A validation issue is an error message carrying its rule id, so JSON
+/// errors report `rule` exactly as success warnings and `lore validate` do.
+impl From<&ValidationIssue> for ErrorMessage {
+    fn from(issue: &ValidationIssue) -> Self {
+        ErrorMessage {
+            severity: issue.severity,
+            rule: Some(issue.rule.clone()),
+            field: None,
+            message: issue.message.clone(),
         }
     }
 }

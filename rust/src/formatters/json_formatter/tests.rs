@@ -59,6 +59,7 @@ fn query(
 fn error_message(severity: Severity, field: Option<&str>, message: &str) -> ErrorMessage {
     ErrorMessage {
         severity,
+        rule: None,
         field: field.map(str::to_owned),
         message: message.to_owned(),
     }
@@ -751,4 +752,26 @@ mod query_detail {
 
         assert!(parsed["meta"].get("compact").is_none());
     }
+}
+
+#[test]
+fn format_error_carries_each_message_rule_id_null_when_there_is_none() {
+    let messages = [
+        ErrorMessage {
+            rule: Some("intent-length".to_owned()),
+            ..ErrorMessage::error("Intent exceeds 72 characters (got 84)")
+        },
+        ErrorMessage::error("No staged changes."),
+    ];
+
+    let output = formatter().format_error(1, &messages);
+
+    assert_eq!(
+        parse(&output)["messages"],
+        json!([
+            {"severity": "error", "rule": "intent-length", "field": null, "message": "Intent exceeds 72 characters (got 84)"},
+            {"severity": "error", "rule": null, "field": null, "message": "No staged changes."},
+        ])
+    );
+    assert!(output.contains("\"severity\": \"error\",\n      \"rule\""));
 }

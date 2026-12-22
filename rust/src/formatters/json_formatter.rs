@@ -309,6 +309,7 @@ impl OutputFormatter for JsonFormatter {
             .map(|msg| {
                 json!({
                     "severity": msg.severity.as_str(),
+                    "rule": msg.rule,
                     "field": msg.field,
                     "message": msg.message,
                 })

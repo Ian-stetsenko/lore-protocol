@@ -38,7 +38,6 @@ use lore::services::terminal_prompt::TerminalPrompt;
 use lore::services::trailer_parser::TrailerParser;
 use lore::services::validator::Validator;
 use lore::types::config::LoreConfig;
-use lore::types::output::Severity;
 use lore::util::LoreError;
 
 fn main() {
@@ -322,19 +321,8 @@ fn report_error(cli: &Cli, err: &LoreError) -> i32 {
     let formatter = select_formatter(cli.wants_json(), cli.no_color, io::stderr().is_terminal());
 
     let messages: Vec<ErrorMessage> = match err {
-        LoreError::Validation { issues, .. } => issues
-            .iter()
-            .map(|issue| ErrorMessage {
-                severity: issue.severity,
-                field: None,
-                message: issue.message.clone(),
-            })
-            .collect(),
-        other => vec![ErrorMessage {
-            severity: Severity::Error,
-            field: None,
-            message: other.to_string(),
-        }],
+        LoreError::Validation { issues, .. } => issues.iter().map(ErrorMessage::from).collect(),
+        other => vec![ErrorMessage::error(other.to_string())],
     };
 
     eprintln!("{}", formatter.format_error(err.exit_code(), &messages));

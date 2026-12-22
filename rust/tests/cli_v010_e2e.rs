@@ -1123,3 +1123,69 @@ fn does_not_flag_a_conflict_resolving_merge_path_queries_do_show_it() {
         assert_eq!(code, 0, "{out}");
     });
 }
+
+// ---------------------------------------------------------------------------
+// tests/integration/commit-json-error-rule.integration.test.ts (#143/#144)
+// ---------------------------------------------------------------------------
+
+fn strict_staged_repo() -> Repo {
+    let repo = Repo::new();
+    repo.write(".lore/config.toml", "[validation]\nstrict = true\n");
+    repo.write("app.js", "v1\n");
+    repo.git(&["add", "-A"]);
+    repo
+}
+
+const JSON_ERROR_LONG_INTENT: &str =
+    "feat: an intent line that is far too long for the default seventy-two character limit";
+
+#[test]
+fn prints_rule_ids_in_the_json_error_document_and_commits_nothing() {
+    let repo = strict_staged_repo();
+
+    let output = repo
+        .lore()
+        .args(["commit", "--intent", JSON_ERROR_LONG_INTENT, "--json"])
+        .output()
+        .expect("lore runs");
+
+    assert_eq!(output.status.code(), Some(1));
+    let document: serde_json::Value = serde_json::from_slice(&output.stderr).expect("json");
+    assert_eq!(document["error"], true);
+    assert_eq!(
+        document["messages"],
+        serde_json::json!([{
+            "severity": "error",
+            "rule": "intent-length",
+            "field": null,
+            "message": format!("Intent exceeds 72 characters (got {})", JSON_ERROR_LONG_INTENT.len()),
+        }])
+    );
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .current_dir(repo.path())
+        .envs(repo.env())
+        .output()
+        .expect("git runs");
+    assert!(!head.status.success(), "nothing committed");
+}
+
+#[test]
+fn keeps_the_text_error_output_unchanged() {
+    let repo = strict_staged_repo();
+
+    let output = repo
+        .lore()
+        .args(["commit", "--intent", JSON_ERROR_LONG_INTENT])
+        .output()
+        .expect("lore runs");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "error: Intent exceeds 72 characters (got {})\n(exit code 1)\n",
+            JSON_ERROR_LONG_INTENT.len()
+        )
+    );
+}

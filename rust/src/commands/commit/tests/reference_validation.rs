@@ -465,15 +465,7 @@ fn renders_the_merged_issues_structurally_in_json_output_mode() {
     // Mirror main.rs's validation-error rendering: issues map to
     // severity + message and flow through the JSON error formatter.
     let err = outcome.result.as_ref().expect_err("fails");
-    let messages: Vec<ErrorMessage> = outcome
-        .issues()
-        .iter()
-        .map(|i| ErrorMessage {
-            severity: i.severity,
-            field: None,
-            message: i.message.clone(),
-        })
-        .collect();
+    let messages: Vec<ErrorMessage> = outcome.issues().iter().map(ErrorMessage::from).collect();
     let payload: Value =
         serde_json::from_str(&JsonFormatter::new().format_error(err.exit_code(), &messages))
             .expect("json");

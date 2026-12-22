@@ -56,6 +56,7 @@ fn query(
 fn error_message(severity: Severity, field: Option<&str>, message: &str) -> ErrorMessage {
     ErrorMessage {
         severity,
+        rule: None,
         field: field.map(str::to_owned),
         message: message.to_owned(),
     }
@@ -950,4 +951,18 @@ mod query_detail {
         assert!(output.contains("Long body text."));
         assert!(!output.contains("fix(auth): reject expired tokens"));
     }
+}
+
+#[test]
+fn format_error_leaves_the_rule_id_out_of_the_text_output() {
+    let with_rule = ErrorMessage {
+        rule: Some("intent-length".to_owned()),
+        ..ErrorMessage::error("Intent exceeds 72 characters (got 84)")
+    };
+    let without_rule = ErrorMessage::error("Intent exceeds 72 characters (got 84)");
+
+    assert_eq!(
+        formatter().format_error(1, &[with_rule]),
+        formatter().format_error(1, &[without_rule])
+    );
 }

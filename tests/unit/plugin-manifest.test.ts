@@ -111,14 +111,16 @@ describe('package.json files', () => {
   });
 });
 
-describe('plugins/lore/README.md', () => {
-  const readme = readFileSync(join(pluginRoot, 'README.md'), 'utf-8');
+const INSTALL_COMMANDS = [
+  'claude plugin marketplace add Ian-stetsenko/lore-protocol',
+  'claude plugin install lore@lore-protocol',
+  'npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global',
+];
 
-  it.each([
-    'claude plugin marketplace add Ian-stetsenko/lore-protocol',
-    'claude plugin install lore@lore-protocol',
-    'npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global',
-  ])('gives the install command %s', (command) => {
+describe.each(['plugins/lore/README.md', 'README.md', 'skills/README.md'])('%s', (readmePath) => {
+  const readme = readFileSync(join(repoRoot, readmePath), 'utf-8');
+
+  it.each(INSTALL_COMMANDS)('gives the install command %s', (command) => {
     expect(readme).toContain(command);
   });
 });

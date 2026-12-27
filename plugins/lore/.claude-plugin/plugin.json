@@ -1,0 +1,13 @@
+{
+  "name": "lore",
+  "version": "0.10.0",
+  "description": "Teaches Claude to query Lore constraints, rejected alternatives and directives before editing, and to commit with Lore trailers. Needs the lore CLI (npm install -g lore-protocol).",
+  "author": {
+    "name": "Ian Stetsenko",
+    "url": "https://github.com/Ian-stetsenko"
+  },
+  "homepage": "https://lore-protocol.com",
+  "repository": "https://github.com/Ian-stetsenko/lore-protocol",
+  "license": "MIT",
+  "keywords": ["lore", "git", "commits", "decision-records", "trailers", "agent-skills"]
+}

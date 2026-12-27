@@ -1,10 +1,23 @@
 # Agent Skill Files
 
-Pre-built instruction files that teach AI coding agents to use the Lore protocol. Copy the right file into your project and your agent will automatically query Lore before modifying code and write Lore-enriched commits.
+## Use the skill
 
-## Quick Setup
+The Lore skill is [`plugins/lore/skills/lore-protocol/SKILL.md`](../plugins/lore/skills/lore-protocol/SKILL.md). It is the canonical instruction set, and it installs through each agent's own channel:
 
-Pick your agent, copy one file:
+| Agent | Install |
+|-------|---------|
+| **Claude Code** | `claude plugin marketplace add Ian-stetsenko/lore-protocol` then `claude plugin install lore@lore-protocol` |
+| **Cursor, Codex, GitHub Copilot, Windsurf, Gemini CLI, OpenCode and other agents that read Agent Skills** | `npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global` |
+
+Or paste one line into your agent and let it do the setup:
+
+```
+Set up Lore in this repo by following https://lore-protocol.com/agent-setup.md
+```
+
+## Project instruction files (instead of the skill)
+
+The files in this directory are for agents without skill support (Aider, or older Windsurf and Copilot setups), and for teams that want the instructions committed in the repository. Agents with skill support should use the skill or the plugin above instead; don't add an instruction file for an agent that already has the skill, or it reads the instructions twice. Copy the right file into your project and your agent will query Lore before modifying code and write Lore-enriched commits.
 
 | Agent | Source File | Destination in Your Project |
 |-------|-------------|----------------------------|
@@ -17,7 +30,7 @@ Pick your agent, copy one file:
 
 ## What Each File Does
 
-Every adapter tells the agent:
+The skill and every adapter tell the agent:
 
 1. **Query before modifying** -- run `lore context <path> --only constraint,rejected,directive --compact --json` for files being changed
 2. **Respect what it finds** -- constraints are inviolable, rejected approaches are off-limits, directives are standing orders
@@ -35,7 +48,9 @@ Every adapter tells the agent:
 
 The platform adapters are streamlined versions of this document, formatted for each platform's conventions.
 
-## Example: Claude Code
+## Example: Claude Code without the plugin
+
+Only for a team that wants the instructions committed in `CLAUDE.md` instead of installing the `lore` plugin. If you use the plugin, skip this.
 
 ```sh
 # From your project root (lore-protocol installed globally with npm install -g)

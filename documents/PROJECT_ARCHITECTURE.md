@@ -1351,11 +1351,22 @@ If you need a new cross-reference trailer (beyond `Supersedes`, `Depends-on`, `R
 
 ### Agent Skills Directory
 
-The `skills/` directory ships with the npm package and contains:
+The canonical Lore skill is `plugins/lore/skills/lore-protocol/SKILL.md`. Every other instruction file is a hand-written variant of it, and `tests/unit/skills.test.ts` keeps them in step.
 
-- `lore-agent-instructions.md` -- Universal reference (212 lines): protocol overview, query workflow, trailer semantics, JSON commit schema, end-to-end example
+The repo is also a Claude Code plugin marketplace:
+
+- `.claude-plugin/marketplace.json` -- Marketplace `lore-protocol` with one plugin entry, `lore` -> `./plugins/lore`
+- `plugins/lore/` -- The plugin root. Claude Code copies only this directory into its plugin cache, so the skill must physically live inside it (paths and symlinks that escape the plugin root are rejected). It must not contain `bin/` (that would go on the agent's PATH) or `CLAUDE.md`
+- `plugins/lore/.claude-plugin/plugin.json` -- Plugin manifest; its `version` equals `package.json` `version`
+- `plugins/lore/skills/lore-protocol/SKILL.md` -- The skill. Claude Code installs it as `lore:lore-protocol` (`claude plugin install lore@lore-protocol`); the open `skills` CLI discovers the same file for Cursor, Codex, GitHub Copilot, Windsurf, Gemini CLI, OpenCode and other agents that read Agent Skills (`npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global`). It ships in the npm package under `plugins/lore/skills/`; `.claude-plugin/` does not
+
+The names `lore-protocol` (marketplace), `lore` (plugin) and `lore-protocol` (skill) are referenced by https://lore-protocol.com/agent-setup.md; renaming any of them needs a website change.
+
+The `skills/` directory ships with the npm package. It holds project instruction files, used instead of the skill by agents without skill support and by teams that want the instructions committed in the repository:
+
+- `lore-agent-instructions.md` -- Universal reference: protocol overview, query workflow, trailer semantics, JSON commit schema, end-to-end example
 - `adapters/` -- Platform-specific drop-in files for Claude Code, Cursor, GitHub Copilot, Windsurf, Aider, and generic system prompts
-- `README.md` -- Setup guide with copy commands per platform
+- `README.md` -- Setup guide: the skill first, then copy commands per platform
 
 Each adapter is self-contained (no external references). They teach three behavioral rules: Constraint = obey, Rejected = don't re-explore, Directive = follow.
 

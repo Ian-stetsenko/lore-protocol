@@ -49,6 +49,12 @@ const LOG_FORMAT = '%H%x1F%aI%x1F%ae%x1F%s%x1F%b%x1F%(trailers:only,unfold)%x1F%
 /** `git config --get` exits 1 when the key is not set. */
 const GIT_CONFIG_KEY_NOT_SET_EXIT_CODE = 1;
 
+/** `git rev-parse --verify --quiet <ref>` exits 1 when the ref does not exist. */
+const GIT_VERIFY_NOT_FOUND_EXIT_CODE = 1;
+
+/** Appended to a revision-naming git failure while HEAD is unborn. */
+const UNBORN_HEAD_HINT = 'The current branch has no commits yet.';
+
 /**
  * Config pinned on the git calls whose output GitClient parses (see
  * PINNED_SUBCOMMANDS), as leading `-c` pairs, which work on every git
@@ -246,6 +252,47 @@ function splitFollowArgs(args: readonly string[]): FollowQuery {
   return { walkArgs: [...walkArgs, ...pathspec], filterArgs, maxCount };
 }
 
+/**
+ * Options whose value is the next argument, as Lore passes them:
+ * PathResolver emits `['-L', 'a,b:file']`, and `-n <n>` is the pair
+ * splitFollowArgs accepts. Their value is never a revision.
+ */
+const PAIRED_VALUE_OPTIONS: ReadonlySet<string> = new Set(['-L', '-n']);
+
+/**
+ * Options that select the commits to walk from refs other than HEAD. A new
+ * ref-selecting option a caller passes (e.g. --reflog, --stdin, --bisect,
+ * --alternate-refs) must be added here; otherwise an unborn-HEAD failure of
+ * that call would be masked as [].
+ */
+const REF_SELECTING_OPTIONS: readonly string[] = ['--all', '--branches', '--tags', '--remotes', '--glob', '--not'];
+
+/**
+ * Whether a git log argument list names a revision of its own, so git does
+ * not fall back to its implicit HEAD: a positional token before any `--`
+ * (a hash, a ref, a range) or a ref-selecting option (--all, --branches,
+ * --tags, --remotes, --glob=, --not). Assumes Lore's convention of passing
+ * every other valued option in stuck form (`--since=`, `--author=`,
+ * `--max-count=`, `--grep=`, `-1`); an unstuck value reads as a revision,
+ * which fails safe (the git error stays loud).
+ */
+function namesRevision(args: readonly string[]): boolean {
+  if (REF_SELECTING_OPTIONS.some(flag => hasGitFlag(args, flag))) {
+    return true;
+  }
+  const separatorIndex = args.indexOf('--');
+  const options = separatorIndex === -1 ? args : args.slice(0, separatorIndex);
+  for (let index = 0; index < options.length; index += 1) {
+    const arg = options[index];
+    if (PAIRED_VALUE_OPTIONS.has(arg)) {
+      index += 1;
+    } else if (!arg.startsWith('-')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Path spellings that always name a directory: `.`, `..` or ending in one. */
 const DOT_DIRECTORY_PATTERN = /(^|[\\/])\.\.?[\\/]?$/;
 
@@ -284,7 +331,11 @@ export class GitClient implements IGitClient, IGitConfigReader {
     const isFollow = hasGitFlag(effectiveArgs, GIT_FOLLOW_ARG);
     const hasLFlag = hasGitFlag(effectiveArgs, '-L');
 
-    const commits = await this.readCommits(effectiveArgs, isFollow, hasLFlag);
+    const commits = await this.orEmptyWhenUnborn(
+      () => this.readCommits(effectiveArgs, isFollow, hasLFlag),
+      [],
+      namesRevision(effectiveArgs),
+    );
 
     if (options?.skipFilesChanged) {
       return commits;
@@ -398,15 +449,37 @@ export class GitClient implements IGitClient, IGitConfigReader {
       ? `${lineStart},`
       : `${lineStart},${lineEnd}`;
 
-    const stdout = await this.exec([
-      'blame',
-      '--porcelain',
-      `-L`,
-      lineRange,
-      file,
-    ]);
+    // blame always reads HEAD, so it never names a revision of its own.
+    return this.orEmptyWhenUnborn(
+      async () => this.parseBlameOutput(await this.exec(['blame', '--porcelain', '-L', lineRange, file])),
+      [],
+      false,
+    );
+  }
 
-    return this.parseBlameOutput(stdout);
+  /**
+   * Run a HEAD reader and answer an unborn HEAD with `empty`. Only a GitError
+   * is considered, and the repository is probed only after git has failed,
+   * so born repositories pay no extra spawn. A call that names a revision of
+   * its own is never answered as empty: its error stays, with a hint when
+   * HEAD is unborn.
+   */
+  private async orEmptyWhenUnborn<T>(
+    run: () => Promise<T>,
+    empty: T,
+    namesOwnRevision: boolean,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error: unknown) {
+      if (!(error instanceof GitError) || !(await this.isHeadUnborn())) {
+        throw error;
+      }
+      if (namesOwnRevision) {
+        throw new GitError(`${error.message.trimEnd()}\n${UNBORN_HEAD_HINT}`);
+      }
+      return empty;
+    }
   }
 
   async getConfig(key: string): Promise<string | null> {
@@ -724,6 +797,27 @@ export class GitClient implements IGitClient, IGitConfigReader {
     return stdout.trim();
   }
 
+  /**
+   * Structural check, independent of git's localised messages: HEAD must be
+   * a symbolic ref (a detached HEAD is never unborn) to a branch ref that
+   * does not exist. `rev-parse --verify` without peeling finds a corrupt ref
+   * (its object missing), so corruption is not reported as unborn. Neither
+   * command's output depends on user config, so no PINNED_CONFIG is needed.
+   * Not memoised: the first `lore commit` in a process makes HEAD born.
+   */
+  async isHeadUnborn(): Promise<boolean> {
+    try {
+      const branchRef = (await this.exec(['symbolic-ref', '--quiet', 'HEAD'])).trim();
+      const exitCode = await this.execExitCode(['rev-parse', '--verify', '--quiet', branchRef]);
+      return exitCode === GIT_VERIFY_NOT_FOUND_EXIT_CODE;
+    } catch (error: unknown) {
+      if (error instanceof GitError) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
   async listHeadFiles(): Promise<ReadonlySet<string>> {
     // --full-tree: repo-relative paths from any subdirectory, like log
     // --name-only. -z prints real paths, as filesChanged entries are.
@@ -831,6 +925,23 @@ export class GitClient implements IGitClient, IGitConfigReader {
     }
 
     return results;
+  }
+
+  /**
+   * Execute a git command and return its exit code. Throws GitError only when
+   * git could not run (no exit code).
+   */
+  private async execExitCode(args: readonly string[]): Promise<number> {
+    try {
+      await execFile('git', [...args], { cwd: this.cwd, encoding: 'utf-8' });
+      return 0;
+    } catch (error: unknown) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === 'number') {
+        return code;
+      }
+      throw new GitError(`git ${subcommandOf(args)} failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+    }
   }
 
   /**

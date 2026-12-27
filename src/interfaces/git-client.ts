@@ -89,7 +89,20 @@ export interface LogOptions {
 }
 
 export interface IGitClient {
+  /**
+   * Commits that `git log args` selects. With no revision in `args` (git's
+   * implicit HEAD), an unborn HEAD yields `[]`. Explicit revisions
+   * (`<a>..<b>`, a hash, `--all`, `--not`) are passed to git as given, and a
+   * failure stays a `GitError`. Known residual: on an unborn HEAD, an
+   * implicit-HEAD query whose pathspec git would reject (`-- ../outside`)
+   * also yields `[]`, because git reports both errors in one failure.
+   */
   log(args: readonly string[], options?: LogOptions): Promise<readonly RawCommit[]>;
+  /**
+   * Blame lines for a line range at HEAD. An unborn HEAD yields `[]`: no line
+   * has a commit. Known residual, as for `log`: on an unborn HEAD a path or
+   * line range git would reject also yields `[]`, because HEAD fails first.
+   */
   blame(file: string, lineStart: number, lineEnd: number): Promise<readonly BlameLine[]>;
   commit(message: string, options?: CommitOptions): Promise<CommitResult>;
   hasStagedChanges(): Promise<boolean>;
@@ -114,6 +127,15 @@ export interface IGitClient {
    */
   countCommitsSinceBatch?(queries: readonly DriftQuery[]): Promise<ReadonlyMap<string, number>>;
   resolveRef(ref: string): Promise<string>;
+  /**
+   * True when HEAD is unborn: a symbolic ref to a branch that has no commit
+   * yet (a fresh `git init`, or `git checkout --orphan`). HEAD then names an
+   * empty history, and log (with no revision of its own) and blame return no
+   * commits instead of failing. False for a born HEAD, a detached HEAD, a
+   * corrupt branch ref (the ref exists but its object is missing) and
+   * outside a repository. Never throws.
+   */
+  isHeadUnborn(): Promise<boolean>;
   getHeadMessage(): Promise<string>;
   /**
    * Every file path in the HEAD tree, repo-relative and unquoted (real file

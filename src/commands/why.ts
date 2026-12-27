@@ -58,10 +58,6 @@ export function registerWhyCommand(
         blameArgs.lineEnd,
       );
 
-      if (blameLines.length === 0) {
-        throw new LoreError(`No blame data found for ${target}`, 1);
-      }
-
       // Collect unique commit hashes from blame
       const commitHashes = new Set<string>();
       for (const line of blameLines) {

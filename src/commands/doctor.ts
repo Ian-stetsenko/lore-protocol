@@ -71,6 +71,17 @@ export function registerDoctorCommand(
         uniquenessAtoms = options.all
           ? await atomRepository.findAll({ maxCommits: DOCTOR_SCAN_LIMIT, allRefs: true })
           : allAtoms;
+        // Probed only when retrieval succeeded and found no atoms, so the
+        // check is one row or the other, and born repositories with atoms
+        // pay no extra git spawn and keep their output unchanged.
+        if (allAtoms.length === 0 && (await gitClient.isHeadUnborn())) {
+          checks.push({
+            name: 'Atom retrieval',
+            status: 'info',
+            message: 'No commits on the current branch yet; atoms appear after the first commit',
+            details: [],
+          });
+        }
       } catch {
         checks.push({
           name: 'Atom retrieval',

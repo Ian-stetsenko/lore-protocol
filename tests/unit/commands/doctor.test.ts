@@ -86,7 +86,7 @@ async function runDoctorFormatted(
       getFormatter: () => formatter,
       supersessionResolver: new SupersessionResolver(),
       hookInstaller: createCurrentHookInstaller(),
-      gitClient: { getRepoRoot: vi.fn(async () => '/repo') } as unknown as IGitClient,
+      gitClient: { getRepoRoot: vi.fn(async () => '/repo'), isHeadUnborn: vi.fn(async () => false) } as unknown as IGitClient,
     });
     await program.parseAsync(['node', 'lore', 'doctor', ...argv]);
     return log.mock.calls.map((args) => args.join(' ')).join('\n');
@@ -591,6 +591,7 @@ describe('doctor command — superseded dependency check resolves supersession c
       getFilesChanged: vi.fn(async () => []),
       countCommitsSince: vi.fn(async () => 0),
       resolveRef: vi.fn(async () => 'abc123'),
+      isHeadUnborn: vi.fn(async () => false),
     };
     const config: LoreConfig = {
       protocol: { version: '1.0' },
@@ -630,7 +631,7 @@ describe('doctor commit-msg hook check', () => {
   }
 
   function createGitClient(getRepoRoot: () => Promise<string>): IGitClient {
-    return { getRepoRoot: vi.fn(getRepoRoot) } as unknown as IGitClient;
+    return { getRepoRoot: vi.fn(getRepoRoot), isHeadUnborn: vi.fn(async () => false) } as unknown as IGitClient;
   }
 
   async function runHookCheck(hookInstaller: IHookInstaller, gitClient: IGitClient) {
@@ -735,6 +736,7 @@ describe('doctor orphaned atoms check', () => {
     return {
       getRepoRoot: vi.fn(async () => '/repo'),
       listHeadFiles: vi.fn(listHeadFiles),
+      isHeadUnborn: vi.fn(async () => false),
     } as unknown as IGitClient;
   }
 

@@ -90,6 +90,7 @@ function createMockGitClient(overrides: Partial<IGitClient> = {}): IGitClient {
     getFilesChanged: vi.fn(async () => []),
     countCommitsSince: vi.fn(async () => 0),
     resolveRef: vi.fn(async () => 'abc123'),
+    isHeadUnborn: vi.fn(async () => false),
     ...overrides,
   };
 }
@@ -1108,6 +1109,7 @@ describe('AtomRepository --since / --until ref rejection', () => {
     gitClient = createMockGitClient({
       log: vi.fn(async () => []),
       resolveRef: vi.fn(async () => 'abc123'),
+      isHeadUnborn: vi.fn(async () => false),
     });
     repo = new AtomRepository(gitClient, createMockTrailerParser() as any);
   });

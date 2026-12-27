@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The Lore skill lives in the repo**: `plugins/lore/skills/lore-protocol/SKILL.md` is now the canonical Agent Skill, updated for v0.10.0 (the one-call `lore context <path> --only constraint,rejected,directive --compact --json` pre-query, `--follow-renames`, whole-atom `Supersedes` and `--allow-empty` retirement, and no pre-approved `allowed-tools`). Install it for Cursor, Codex, GitHub Copilot, Windsurf, Gemini CLI, OpenCode and other agents that read Agent Skills with `npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global`. It also ships in the npm package under `plugins/lore/skills/`.
+- **Claude Code plugin and marketplace**: the repo is now a Claude Code plugin marketplace, `lore-protocol`, with one plugin, `lore`, that installs the Lore skill. Install it with `claude plugin marketplace add Ian-stetsenko/lore-protocol` and `claude plugin install lore@lore-protocol`, or `/plugin marketplace add Ian-stetsenko/lore-protocol` and `/plugin install lore@lore-protocol` inside Claude Code. The plugin version follows the CLI version.
 
 ### Fixed
 

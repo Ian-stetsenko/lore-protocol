@@ -1,0 +1,17 @@
+{
+  "name": "lore-protocol",
+  "owner": {
+    "name": "Ian Stetsenko",
+    "url": "https://github.com/Ian-stetsenko"
+  },
+  "metadata": {
+    "description": "Lore Protocol for Claude Code: decision context from git trailers, read before every edit."
+  },
+  "plugins": [
+    {
+      "name": "lore",
+      "source": "./plugins/lore",
+      "description": "Teaches Claude to query Lore constraints, rejected alternatives and directives before editing, and to commit with Lore trailers."
+    }
+  ]
+}

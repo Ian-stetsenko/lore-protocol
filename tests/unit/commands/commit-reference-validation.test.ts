@@ -30,6 +30,7 @@ function createMockGitClient(): IGitClient {
     getFilesChanged: vi.fn().mockResolvedValue([]),
     countCommitsSince: vi.fn().mockResolvedValue(0),
     resolveRef: vi.fn().mockResolvedValue('abc1234'),
+    isHeadUnborn: vi.fn().mockResolvedValue(false),
     getHeadMessage: vi.fn().mockResolvedValue(''),
     countAllCommits: vi.fn().mockResolvedValue(0),
     listTrackedFiles: vi.fn().mockResolvedValue([]),

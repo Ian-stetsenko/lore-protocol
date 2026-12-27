@@ -17,6 +17,7 @@ function createMockGitClient(overrides: Partial<IGitClient> = {}): IGitClient {
     getFilesChanged: vi.fn(async () => []),
     countCommitsSince: vi.fn(async () => 0),
     resolveRef: vi.fn(async () => 'abc123'),
+    isHeadUnborn: vi.fn(async () => false),
     ...overrides,
   };
 }

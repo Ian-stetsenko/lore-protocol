@@ -11,6 +11,8 @@ interface Harness {
   readonly program: Command;
   readonly findByCommitHash: ReturnType<typeof vi.fn>;
   readonly findSupersedingAtoms: ReturnType<typeof vi.fn>;
+  readonly blame: ReturnType<typeof vi.fn>;
+  readonly formatQueryResult: ReturnType<typeof vi.fn>;
   readonly consoleSpy: ReturnType<typeof vi.spyOn>;
 }
 
@@ -48,7 +50,7 @@ function buildHarness(): Harness {
     getFormatter: () => formatter,
   });
 
-  return { program, findByCommitHash, findSupersedingAtoms, consoleSpy };
+  return { program, findByCommitHash, findSupersedingAtoms, blame, formatQueryResult, consoleSpy };
 }
 
 describe('registerWhyCommand superseding-atom walk', () => {
@@ -71,5 +73,32 @@ describe('registerWhyCommand superseding-atom walk', () => {
     expect(harness.findByCommitHash).toHaveBeenCalledTimes(1);
     finishLookup();
     await run;
+  });
+});
+
+describe('registerWhyCommand with no blamed lines (unborn HEAD)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('prints the normal empty result instead of failing', async () => {
+    const harness = buildHarness();
+    harness.blame.mockResolvedValue([]);
+
+    await harness.program.parseAsync(['node', 'lore', 'why', 'src/app.js:1']);
+
+    expect(harness.formatQueryResult).toHaveBeenCalledTimes(1);
+    const [formattable] = harness.formatQueryResult.mock.calls[0] as unknown as [
+      { result: { command: string; targetType: string; atoms: unknown[]; meta: { totalAtoms: number; oldest: Date | null } } },
+    ];
+    expect(formattable.result).toMatchObject({
+      command: 'why',
+      targetType: 'line-range',
+      atoms: [],
+      meta: { totalAtoms: 0, filteredAtoms: 0, oldest: null, newest: null },
+    });
+    expect(harness.findByCommitHash).not.toHaveBeenCalled();
+    expect(harness.findSupersedingAtoms).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
   });
 });

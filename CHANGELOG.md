@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The Lore skill lives in the repo**: `plugins/lore/skills/lore-protocol/SKILL.md` is now the canonical Agent Skill, updated for v0.10.0 (the one-call `lore context <path> --only constraint,rejected,directive --compact --json` pre-query, `--follow-renames`, whole-atom `Supersedes` and `--allow-empty` retirement, and no pre-approved `allowed-tools`). Install it for Cursor, Codex, GitHub Copilot, Windsurf, Gemini CLI, OpenCode and other agents that read Agent Skills with `npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global`. It also ships in the npm package under `plugins/lore/skills/`.
+
 ### Fixed
 
 - **`lore commit --json` errors carry the rule id**: when validation fails (for example an over-long intent under `[validation] strict = true`), each entry in the JSON error document's `messages` now has a `rule` field (`intent-length`, `trailer-count`, `reference-resolves`, ...), as success `warnings` and `lore validate --json` issues already did. Errors that come from no validation rule have `"rule": null`. Text output and exit codes are unchanged. ([#143](https://github.com/Ian-stetsenko/lore-protocol/issues/143))

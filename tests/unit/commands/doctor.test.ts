@@ -908,3 +908,109 @@ describe('doctor orphaned atoms check', () => {
     expect(process.exitCode).toBe(originalExitCode);
   });
 });
+
+describe('doctor on an unborn HEAD', () => {
+  const UNBORN_INFO = {
+    name: 'Atom retrieval',
+    status: 'info',
+    message: 'No commits on the current branch yet; atoms appear after the first commit',
+    details: [],
+  };
+  let originalExitCode: string | number | undefined;
+
+  beforeEach(() => {
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    process.exitCode = originalExitCode;
+  });
+
+  function createGitClient(headUnborn: boolean): IGitClient {
+    return {
+      getRepoRoot: vi.fn(async () => '/repo'),
+      listHeadFiles: vi.fn(async () => new Set<string>()),
+      isHeadUnborn: vi.fn(async () => headUnborn),
+    } as unknown as IGitClient;
+  }
+
+  async function runWith(
+    findAll: AtomRepository['findAll'],
+    gitClient: IGitClient,
+    formatter: IOutputFormatter = new JsonFormatter(),
+    ...argv: string[]
+  ): Promise<string> {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const program = new Command();
+      registerDoctorCommand(program, {
+        atomRepository: { findAll, getLoreIdIndex: vi.fn(async () => new Map()) } as unknown as AtomRepository,
+        configLoader: createMockConfigLoader(),
+        getFormatter: () => formatter,
+        supersessionResolver: new SupersessionResolver(),
+        hookInstaller: createCurrentHookInstaller(),
+        gitClient,
+      });
+      await program.parseAsync(['node', 'lore', 'doctor', ...argv]);
+      return log.mock.calls.map((args) => args.join(' ')).join('\n');
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it('reports an INFO Atom retrieval check right after Config file and exits 0', async () => {
+    const output = await runWith(vi.fn(async () => []), createGitClient(true));
+    const checks = parseChecks(output);
+
+    expect(checks[1]).toEqual(UNBORN_INFO);
+    expect(checks.filter((check) => check.name === 'Atom retrieval')).toHaveLength(1);
+    expect(checks.some((check) => check.status === 'error')).toBe(false);
+    expect(JSON.parse(output).summary.errors).toBe(0);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('prints the INFO line in text output', async () => {
+    const output = await runWith(vi.fn(async () => []), createGitClient(true), new TextFormatter({ color: false }));
+    expect(output).toContain(
+      'INFO  Atom retrieval: No commits on the current branch yet; atoms appear after the first commit',
+    );
+  });
+
+  it('reports the INFO with --all when every ref is empty', async () => {
+    const findAll = vi.fn(async () => []);
+    const output = await runWith(findAll, createGitClient(true), new JsonFormatter(), '--all');
+    expect(parseChecks(output)[1]).toEqual(UNBORN_INFO);
+    expect(findAll).toHaveBeenCalledWith(expect.objectContaining({ allRefs: true }));
+  });
+
+  it('reports only the ERROR, never also the INFO, when retrieval fails while HEAD is unborn', async () => {
+    const findAll = vi.fn(async (options?: { allRefs?: boolean }) => {
+      if (options?.allRefs) throw new GitError('git log failed: fatal: bad object refs/heads/broken');
+      return [];
+    });
+    const output = await runWith(findAll, createGitClient(true), new JsonFormatter(), '--all');
+    const retrieval = parseChecks(output).filter((check) => check.name === 'Atom retrieval');
+
+    expect(retrieval).toEqual([
+      { name: 'Atom retrieval', status: 'error', message: 'Failed to retrieve atoms from git history', details: [] },
+    ]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('adds no Atom retrieval check for an empty born repository', async () => {
+    const gitClient = createGitClient(false);
+    const output = await runWith(vi.fn(async () => []), gitClient);
+
+    expect(parseChecks(output).some((check) => check.name === 'Atom retrieval')).toBe(false);
+    expect(gitClient.isHeadUnborn).toHaveBeenCalledTimes(1);
+  });
+
+  it('never probes HEAD when atoms were found', async () => {
+    const gitClient = createGitClient(true);
+    const output = await runWith(vi.fn(async () => [makeAtom('aaaa1111')]), gitClient);
+
+    expect(gitClient.isHeadUnborn).not.toHaveBeenCalled();
+    expect(parseChecks(output).some((check) => check.name === 'Atom retrieval')).toBe(false);
+  });
+});

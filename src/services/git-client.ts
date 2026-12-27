@@ -276,7 +276,7 @@ const REF_SELECTING_OPTIONS: readonly string[] = ['--all', '--branches', '--tags
  * `--max-count=`, `--grep=`, `-1`); an unstuck value reads as a revision,
  * which fails safe (the git error stays loud).
  */
-function namesRevision(args: readonly string[]): boolean {
+export function namesRevision(args: readonly string[]): boolean {
   if (REF_SELECTING_OPTIONS.some(flag => hasGitFlag(args, flag))) {
     return true;
   }

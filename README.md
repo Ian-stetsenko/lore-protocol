@@ -296,7 +296,24 @@ Use a quoted heredoc (`<<'EOF'`) or `lore commit --file msg.json` (works in any 
 
 ## Agent Skills (Drop-In Setup)
 
-Pre-built instruction files ship with the package in `skills/`. Copy one file into your project and your AI agent automatically speaks Lore:
+The quickest setup is one line pasted into your coding agent (Claude Code, Cursor, Codex, GitHub Copilot or any other agent that can run shell commands and read a URL):
+
+```
+Set up Lore in this repo by following https://lore-protocol.com/agent-setup.md
+```
+
+The agent installs or updates the CLI, installs the Lore skill for its platform, asks you once before it writes to the repository, runs `lore init` and checks the result with `lore doctor`.
+
+To install the skill yourself, there is one Lore skill ([`plugins/lore/skills/lore-protocol/SKILL.md`](plugins/lore/skills/lore-protocol/SKILL.md)) and two channels:
+
+| Agent | Command |
+|-------|---------|
+| **Claude Code** | `claude plugin marketplace add Ian-stetsenko/lore-protocol` then `claude plugin install lore@lore-protocol` (inside Claude Code: `/plugin marketplace add Ian-stetsenko/lore-protocol` then `/plugin install lore@lore-protocol`) |
+| **Cursor, Codex, GitHub Copilot, Windsurf, Gemini CLI, OpenCode and other agents that read Agent Skills** | `npx -y skills add Ian-stetsenko/lore-protocol --skill lore-protocol --global` |
+
+### Project instruction files (instead of the skill)
+
+Pre-built instruction files ship with the package in `skills/`. They are for agents without skill support (Aider, or older Windsurf and Copilot setups), and for teams that want the instructions committed in the repository. Agents with skill support should use the skill or the plugin above instead. Copy one file into your project:
 
 | Agent | Command |
 |-------|---------|
@@ -307,9 +324,11 @@ Pre-built instruction files ship with the package in `skills/`. Copy one file in
 | **Aider** | See `skills/adapters/aider.md` |
 | **Other** | Paste `skills/adapters/generic.md` into your agent's system prompt |
 
-Each adapter teaches the agent to: query constraints, rejected approaches and directives (`lore context <path> --only constraint,rejected,directive --compact --json`) before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
+Use either the skill or an instruction file, not both, or the agent reads the instructions twice.
 
-The paths above assume a global install (`npm install -g lore-protocol`). For a project-local install, use `node_modules/lore-protocol/skills/...` instead.
+The skill and each adapter teach the agent to: query constraints, rejected approaches and directives (`lore context <path> --only constraint,rejected,directive --compact --json`) before modifying code, respect what it finds, and write Lore-enriched commits from JSON input. See `skills/README.md` for details.
+
+The adapter paths above assume a global install (`npm install -g lore-protocol`). For a project-local install, use `node_modules/lore-protocol/skills/...` instead.
 
 ## Paper
 
